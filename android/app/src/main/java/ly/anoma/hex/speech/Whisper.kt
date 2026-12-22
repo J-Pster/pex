@@ -7,10 +7,12 @@ import android.util.Log
 import ly.anoma.hex.BuildConfig
 import ly.anoma.hex.typing.TypingModel
 import java.io.File
+import java.net.HttpURLConnection
 import java.time.LocalDate
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /** A dictation's text (null when it failed), the note that goes with it, if any, and the language Labs › Automatic listens
  * for the language chose for it among several ([spoken]; null when it chose none). */
@@ -33,15 +35,82 @@ internal interface Recognizer {
 
 /** Shown when a shortage of memory sent an English dictation to today's model; at most once a day. */
 internal const val LOW_MEMORY_NOTE = "Low on memory: used standard dictation."
+internal const val BRIDGE_FALLBACK_LOCAL_NOTE = "Desktop offline — used local model"
+internal const val BRIDGE_FALLBACK_ELEVENLABS_NOTE = "Desktop offline — used ElevenLabs"
 
 internal class LocalSpeech(private val app: Context) : Recognizer {
-    override fun prepare(options: SpeechOptions) = SpeechModel.prepare(app, engineFor(options))
+    private val remoteLock = Any()
+    private val abortedJob = AtomicLong(Long.MIN_VALUE)
+    private var activeRemoteJob = Long.MIN_VALUE
+    private var activeRemoteConn: HttpURLConnection? = null
+
+    override fun prepare(options: SpeechOptions): Boolean {
+        // When desktop Tailscale bridge is enabled, skip pre-loading on-device weights so RAM/battery stay idle.
+        if (options.remoteBridgeEnabled && options.remoteBridgeUrl.isNotBlank()) return false
+        return SpeechModel.prepare(app, engineFor(options), options.localModel)
+    }
+
     override fun decode(pcm: ShortArray, count: Int, options: SpeechOptions, job: Long): Heard {
+        if (abortedJob.get() == job) return Heard(null)
+        if (options.remoteBridgeEnabled && options.remoteBridgeUrl.isNotBlank()) {
+            val wav = WavEncoder.encode(pcm, count)
+            val lang = if (options.candidates.size > 1) null else options.spoken.code
+            val onConnection: (HttpURLConnection?) -> Unit = { conn -> trackRemoteConnection(job, conn) }
+            when (val primary = RemoteSpeechClient.transcribeHexBridge(wav, options.remoteBridgeUrl, options.remoteBridgeToken, lang, onConnection)) {
+                is RemoteResult.Text -> return if (abortedJob.get() == job) Heard(null) else Heard(primary.text)
+                is RemoteResult.Error -> {
+                    if (abortedJob.get() == job) return Heard(null)
+                    // 1-level user-selectable fallback: ElevenLabs Scribe v2 or local on-device Whisper.
+                    if (options.remoteFallback == RemoteFallback.ElevenLabs && options.elevenLabsApiKey.isNotBlank()) {
+                        val el = RemoteSpeechClient.transcribeElevenLabs(wav, options.elevenLabsApiKey, lang, options.recognitionHints, onConnection)
+                        if (abortedJob.get() == job) return Heard(null)
+                        if (el is RemoteResult.Text) return Heard(el.text, BRIDGE_FALLBACK_ELEVENLABS_NOTE)
+                    }
+                    if (abortedJob.get() == job) return Heard(null)
+                    val decoded = SpeechModel.decode(app, pcm, count, options, job)
+                    return Heard(decoded.text, BRIDGE_FALLBACK_LOCAL_NOTE,
+                        decoded.choice?.takeIf { it.probabilities != null }?.language)
+                }
+            }
+        }
+        if (abortedJob.get() == job) return Heard(null)
         val decoded = SpeechModel.decode(app, pcm, count, options, job)
         return Heard(decoded.text, if (decoded.lowMemory && lowMemoryNoteDue()) LOW_MEMORY_NOTE else null,
             decoded.choice?.takeIf { it.probabilities != null }?.language)
     }
-    override fun abort(job: Long) = SpeechModel.abort(job)
+
+    override fun abort(job: Long) {
+        abortedJob.set(job)
+        val connToClose = synchronized(remoteLock) {
+            if (activeRemoteJob == job) {
+                val c = activeRemoteConn
+                activeRemoteConn = null
+                activeRemoteJob = Long.MIN_VALUE
+                c
+            } else null
+        }
+        if (connToClose != null) runCatching { connToClose.disconnect() }
+        SpeechModel.abort(job)
+    }
+
+    private fun trackRemoteConnection(job: Long, conn: HttpURLConnection?) {
+        val shouldDisconnect = synchronized(remoteLock) {
+            if (conn == null) {
+                if (activeRemoteJob == job) {
+                    activeRemoteConn = null
+                    activeRemoteJob = Long.MIN_VALUE
+                }
+                false
+            } else if (abortedJob.get() == job) {
+                true
+            } else {
+                activeRemoteJob = job
+                activeRemoteConn = conn
+                false
+            }
+        }
+        if (shouldDisconnect) runCatching { conn?.disconnect() }
+    }
     override fun spent(job: Long) = SpeechModel.spent(job)
     override fun timed(times: DictationTimes, options: SpeechOptions) = ModelChoiceStore(app).dictated(times, options)
 
@@ -111,9 +180,9 @@ internal object SpeechModel {
     /** Models opened since the process started (today's or the faster one), so a caller can tell whether a load read one. */
     private var opened = 0L
 
-    @Synchronized fun prepare(app: Context, engine: Engine): Boolean {
+    @Synchronized fun prepare(app: Context, engine: Engine, preferred: LocalWhisperModel = LocalWhisperModel.Small): Boolean {
         val before = opened
-        if (engine == Engine.Standard || openEnglish(app) != null) { load(app); ensurePool() }
+        if (engine == Engine.Standard || openEnglish(app) != null) { load(app, preferred); ensurePool() }
         keep()
         return opened != before
     }
@@ -143,7 +212,7 @@ internal object SpeechModel {
         val decoded = transcribe(engineFor(options), pcm, count, { abandoned == job },
             english = { audio, n -> openEnglish(app) ?: decodeEnglish(app, audio, n, options.recognitionHints, job) },
             standard = { audio, n -> decodeStandard(app, audio, n, options.languages.joinToString(",") { it.code }, options.translate,
-                whisperPrompt(options.recognitionHints), job) })
+                whisperPrompt(options.recognitionHints), job, options.localModel) })
         val ended = System.nanoTime()
         val started = if (decodeAt != 0L) decodeAt else ended
         val processor = cpuMs().let { if (it < 0 || decodeCpu < 0) -1L else it - decodeCpu }
@@ -192,18 +261,34 @@ internal object SpeechModel {
         return model.index(word) >= 0 && (model.capitals?.percent(word) ?: -1) < 0 && model.spellings?.of(word) == null
     }
 
-    private fun decodeStandard(app: Context, pcm: ShortArray, count: Int, language: String, translate: Boolean, prompt: String?, job: Long): String? {
-        val small = load(app)
+    private fun decodeStandard(app: Context, pcm: ShortArray, count: Int, language: String, translate: Boolean,
+                               prompt: String?, job: Long, preferred: LocalWhisperModel = LocalWhisperModel.Small): String? {
+        val downloaded = load(app, preferred)
         ensurePool()
         decodeStarts()
         // whisper.cpp's timings belong to this decode only once one ran; with no model they are an earlier one's.
         if (handle != 0L) whisperRan = true
-        var bytes = if (handle != 0L) Whisper.decode(handle, small, pcm, count, threads, language, translate, prompt, job) else null
-        // Unusable downloaded weights are removed and fall back to the bundled model.
-        if (bytes == null && small && abandoned != job) {
+        var bytes = if (handle != 0L) Whisper.decode(handle, downloaded, pcm, count, threads, language, translate, prompt, job) else null
+        // Unusable downloaded weights are removed and fall back cleanly (largeTurbo -> small -> bundled tiny).
+        if (bytes == null && downloaded && abandoned != job) {
+            val failedPath = loaded
             unload()
-            ModelStore.small.delete(app)
-            if (open(app, null)) { whisperRan = true; bytes = Whisper.decode(handle, false, pcm, count, threads, language, translate, prompt, job) }
+            val turboPath = ModelStore.largeTurbo.installed(app)?.absolutePath
+            if (failedPath != null && failedPath == turboPath) {
+                ModelStore.largeTurbo.delete(app)
+                val fallbackSmall = load(app, LocalWhisperModel.Small)
+                ensurePool()
+                if (handle != 0L) {
+                    whisperRan = true
+                    bytes = Whisper.decode(handle, fallbackSmall, pcm, count, threads, language, translate, prompt, job)
+                }
+            } else {
+                ModelStore.small.delete(app)
+                if (open(app, null)) {
+                    whisperRan = true
+                    bytes = Whisper.decode(handle, false, pcm, count, threads, language, translate, prompt, job)
+                }
+            }
         }
         return bytes?.decodeToString()?.trim()
     }
@@ -260,14 +345,27 @@ internal object SpeechModel {
 
     @Synchronized private fun release() { pending?.cancel(false); pending = null; unload(); freeEnglish() }
 
-    /** Returns whether the downloaded model is the one loaded. */
-    private fun load(app: Context): Boolean {
-        val installed = ModelStore.small.installed(app)?.absolutePath
-        if (handle != 0L && loaded == (installed ?: "")) return installed != null
+    /** Returns whether a downloaded model (Large-v3-Turbo or Small) is the one loaded, vs the bundled tiny model. */
+    private fun load(app: Context, preferred: LocalWhisperModel = LocalWhisperModel.Small): Boolean {
+        val targetPath = when (preferred) {
+            LocalWhisperModel.LargeV3Turbo -> {
+                val turbo = if (!shortOfMemory(app)) ModelStore.largeTurbo.installed(app)?.absolutePath else null
+                turbo ?: ModelStore.small.installed(app)?.absolutePath
+            }
+            LocalWhisperModel.Small -> ModelStore.small.installed(app)?.absolutePath
+        }
+        if (handle != 0L && loaded == (targetPath ?: "")) return targetPath != null
         unload(); freeEnglish()
-        val path = ModelStore.small.verified(app)?.absolutePath
-        if (path != null) {
-            if (open(app, path)) return true
+        if (preferred == LocalWhisperModel.LargeV3Turbo && !shortOfMemory(app)) {
+            val turboPath = ModelStore.largeTurbo.verified(app)?.absolutePath
+            if (turboPath != null) {
+                if (open(app, turboPath)) return true
+                ModelStore.largeTurbo.delete(app)
+            }
+        }
+        val smallPath = ModelStore.small.verified(app)?.absolutePath
+        if (smallPath != null) {
+            if (open(app, smallPath)) return true
             ModelStore.small.delete(app)
         }
         open(app, null)

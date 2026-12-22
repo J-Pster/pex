@@ -14,8 +14,9 @@
     <string name="setup_microphone">Microphone</string>
     <string name="setup_microphone_note">Only while you hold the Hex key</string>
     <string name="setup_microphone_blocked">In Settings: Permissions › Microphone</string>
-    <string name="setup_keyboard">Hex keyboard</string>
+    <string name="setup_keyboard">Hex keyboard or bubble</string>
     <string name="setup_keyboard_chosen">Current keyboard</string>
+    <string name="setup_keyboard_bubble">Floating bubble active</string>
     <string name="setup_keyboard_enabled">Choose Hex in the list</string>
     <string name="setup_keyboard_off">Turn it on in Android’s list, then come back</string>
     <string name="setup_keyboard_warning">Android warns about every keyboard you turn on. Hex keeps what you type on this phone.</string>
@@ -489,4 +490,48 @@
     <string name="quick_hint">Speak, then tap Finish dictation</string>
     <string name="quick_copied">Copied. Paste it where you were typing.</string>
     <string name="quick_close">Close</string>
+
+    <!-- Floating bubble -->
+    <string name="bubble_service_label">Hex Floating Bubble</string>
+    <string name="bubble_service_description">Draws a floating Hex dictation bubble over any app and pastes transcribed text into the active text field without changing your keyboard.</string>
+    <string name="bubble_title">Floating bubble</string>
+    <string name="bubble_on_detail">Active over any app. Tap or hold to dictate; your keyboard stays unchanged.</string>
+    <string name="bubble_off_detail">Dictate from any app without switching keyboards. Turn on Hex Floating Bubble in Accessibility.</string>
+    <string name="bubble_on">On</string>
+    <string name="bubble_off">Turn on</string>
+    <string name="bubble_needs_microphone">Allow microphone access in Hex first</string>
+    <string name="bubble_copied_fallback">Copied — tap a text field to paste</string>
+    <string name="setup_use_bubble">Or use floating bubble (keep your keyboard)</string>
+
+    <!-- Local Whisper Large-v3-Turbo model -->
+    <string name="model_small_name">Whisper Small (190 MB)</string>
+    <string name="model_turbo_name">Whisper Large-v3-Turbo (574 MB)</string>
+    <string name="model_turbo_available">Higher accuracy for 8 GB+ RAM phones. Tap Download.</string>
+    <string name="model_turbo_ready_selected">Active on this phone, even offline</string>
+    <string name="model_turbo_ready_unselected">Downloaded. Tap to use for dictation.</string>
+    <string name="model_turbo_loading">Downloading 574 MB · %1$d%%</string>
+    <string name="model_turbo_waiting_wifi">574 MB. Starts by itself on Wi-Fi.</string>
+    <string name="model_turbo_stopped">Download stopped. Tap Try again.</string>
+    <string name="model_turbo_no_connection">No connection. Tap Try again.</string>
+    <string name="model_turbo_no_space">Not enough storage for 574 MB.</string>
+    <string name="model_selected">Active</string>
+    <string name="model_use">Use</string>
+    <string name="model_delete">Delete</string>
+
+    <!-- Desktop Tailscale Bridge & 1-level fallback -->
+    <string name="bridge_title">Desktop Hex server (Tailscale)</string>
+    <string name="bridge_detail">Send audio over Tailscale to your PC’s Hex GPU for near-instant Whisper Large-v3-Turbo.</string>
+    <string name="bridge_url_label">Server URL</string>
+    <string name="bridge_url_hint">http://100.x.y.z:7842</string>
+    <string name="bridge_token_label">Auth token</string>
+    <string name="bridge_token_hint">hex_bridge_…</string>
+    <string name="bridge_test">Test connection</string>
+    <string name="bridge_testing">Testing…</string>
+    <string name="bridge_fallback_title">Backup when PC is offline</string>
+    <string name="bridge_fallback_local">Local model on this phone</string>
+    <string name="bridge_fallback_local_detail">Falls back to your downloaded on-device Whisper model</string>
+    <string name="bridge_fallback_elevenlabs">ElevenLabs Scribe v2</string>
+    <string name="bridge_fallback_elevenlabs_detail">Falls back to ElevenLabs cloud STT (requires API key)</string>
+    <string name="bridge_elevenlabs_key_label">ElevenLabs API key</string>
+    <string name="bridge_elevenlabs_key_hint">sk_…</string>
 </resources>

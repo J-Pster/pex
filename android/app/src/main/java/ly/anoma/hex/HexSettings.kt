@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ly.anoma.hex.bubble.BubbleStatus
 import ly.anoma.hex.diagnostics.DiagnosticsPage
 import ly.anoma.hex.feedback.Feedback
 import ly.anoma.hex.feedback.FeedbackForm
@@ -200,6 +201,15 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     val storedFixes = remember(revision) { fixStore.hasRecords() }
     var forgetting by remember { mutableStateOf(false) }
     val english = ModelStore.english.state.collectAsState().value
+    val largeTurbo = ModelStore.largeTurbo.state.collectAsState().value
+    val localModel = remember(revision) { speech.localModel }
+    val remoteBridgeEnabled = remember(revision) { speech.remoteBridgeEnabled }
+    var bridgeUrlDraft by remember { mutableStateOf(speech.remoteBridgeUrl) }
+    var bridgeTokenDraft by remember { mutableStateOf(speech.remoteBridgeToken) }
+    val remoteFallback = remember(revision) { speech.remoteFallback }
+    var elevenLabsKeyDraft by remember { mutableStateOf(speech.elevenLabsApiKey) }
+    var bridgeTestStatus by remember { mutableStateOf<String?>(null) }
+    var bridgeTesting by remember { mutableStateOf(false) }
     var signatureDraft by remember { mutableStateOf(speech.signatureText) }
     val emojiSuggestions = remember(revision) { typing.emojiSuggestions }
     val emojiSearch = remember(revision) { typing.emojiSearch }
@@ -322,7 +332,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             lines = 2, mod = Modifier.semantics { heading() })
                     }
                     if (page == Page.Home) {
-                        val steps = listOf(setup.mic, setup.chosen).count { !it }
+                        val steps = listOf(setup.mic, setup.bubble || setup.chosen).count { !it }
                         val status = when {
                             steps > 0 -> pluralStringResource(R.plurals.home_finish_setup, steps, steps)
                             // Setup's download still running after it: the first dictations use the smaller built-in model.
@@ -374,6 +384,15 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             practiceCut = practiceCard!!.height < it.size.height - 1 || practiceCard!!.width < it.size.width - 1
                         }) { practice = it }
                         Updates.HomeCard()
+                        Card {
+                            Entry(
+                                stringResource(R.string.bubble_title),
+                                stringResource(if (setup.bubble) R.string.bubble_on_detail else R.string.bubble_off_detail),
+                                stringResource(if (setup.bubble) R.string.bubble_on else R.string.bubble_off),
+                                action = { BubbleStatus.openAccessibilitySettings(context) },
+                                noteLines = 3
+                            )
+                        }
                         Card {
                             listOf(Page.Dictation, Page.Keyboard, Page.Privacy, Page.Labs).forEachIndexed { i, dest ->
                                 if (i != 0) Rule()
@@ -428,9 +447,65 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             WordsRows(speech, words, revision, customVocabulary, { open(Page.Replacements) }, { open(Page.WordsFile) })
                         }
                         Card {
-                            val action = modelAction(model)
-                            Entry(stringResource(R.string.model_title), modelStatus(model), action?.let { stringResource(it) } ?: "",
-                                if (action != null) download else null)
+                            val smallAction = modelAction(model)
+                            val smallSelected = model == ModelStore.State.Ready &&
+                                (localModel == LocalWhisperModel.Small || largeTurbo != ModelStore.State.Ready)
+                            Entry(
+                                stringResource(R.string.model_small_name),
+                                modelStatus(model),
+                                when {
+                                    smallAction != null -> stringResource(smallAction)
+                                    model is ModelStore.State.Loading -> ""
+                                    smallSelected -> stringResource(R.string.model_selected)
+                                    model == ModelStore.State.Ready -> stringResource(R.string.model_use)
+                                    else -> ""
+                                },
+                                action = when {
+                                    smallAction != null -> download
+                                    model == ModelStore.State.Ready && !smallSelected -> ({ speech.localModel = LocalWhisperModel.Small })
+                                    else -> null
+                                }
+                            )
+                            Rule()
+                            val turboSelected = localModel == LocalWhisperModel.LargeV3Turbo && largeTurbo == ModelStore.State.Ready
+                            val turboDetail = when (largeTurbo) {
+                                ModelStore.State.Ready -> stringResource(
+                                    if (turboSelected) R.string.model_turbo_ready_selected else R.string.model_turbo_ready_unselected
+                                )
+                                ModelStore.State.Available -> stringResource(R.string.model_turbo_available)
+                                ModelStore.State.WaitingForWifi -> stringResource(R.string.model_turbo_waiting_wifi)
+                                is ModelStore.State.Loading -> stringResource(R.string.model_turbo_loading, largeTurbo.percent)
+                                is ModelStore.State.Retry -> stringResource(when (largeTurbo.problem) {
+                                    ModelStore.Problem.Connection -> R.string.model_turbo_no_connection
+                                    ModelStore.Problem.Space -> R.string.model_turbo_no_space
+                                    ModelStore.Problem.Server -> R.string.model_turbo_stopped
+                                })
+                            }
+                            val turboAction = modelAction(largeTurbo)
+                            Entry(
+                                stringResource(R.string.model_turbo_name),
+                                turboDetail,
+                                when {
+                                    turboAction != null -> stringResource(turboAction)
+                                    largeTurbo is ModelStore.State.Loading -> ""
+                                    turboSelected -> stringResource(R.string.model_selected)
+                                    else -> stringResource(R.string.model_use)
+                                },
+                                action = when {
+                                    largeTurbo == ModelStore.State.WaitingForWifi -> ({ ModelStore.largeTurbo.useMobileData(context) })
+                                    turboAction != null -> ({ ModelStore.largeTurbo.download(context) })
+                                    largeTurbo == ModelStore.State.Ready && !turboSelected -> ({ speech.localModel = LocalWhisperModel.LargeV3Turbo })
+                                    else -> null
+                                },
+                                noteLines = 3
+                            )
+                            if (largeTurbo == ModelStore.State.Ready) {
+                                Rule()
+                                Entry(stringResource(R.string.model_delete), value = "", action = {
+                                    if (speech.localModel == LocalWhisperModel.LargeV3Turbo) speech.localModel = LocalWhisperModel.Small
+                                    ModelStore.largeTurbo.delete(context)
+                                })
+                            }
                             // Not while Automatic chooses among several languages: those dictations all use today's model.
                             // Chosen for this phone (Labs › Pick the English model for this phone), the line says what is
                             // true now: waiting for Wi-Fi, downloading, stopped, or in use.
@@ -443,6 +518,104 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 ModelStore.State.Available -> null
                             } else if (english == ModelStore.State.Ready) stringResource(R.string.fast_english_in_use) else null
                             if (line != null) { Rule(); Entry(line, action = { open(Page.Labs) }, titleLines = 3) }
+                        }
+                        Card {
+                            val ink = colorResource(R.color.ink)
+                            Toggle(
+                                stringResource(R.string.bridge_title),
+                                stringResource(R.string.bridge_detail),
+                                remoteBridgeEnabled,
+                                noteLines = 3
+                            ) { speech.remoteBridgeEnabled = it }
+                            if (remoteBridgeEnabled) {
+                                Rule()
+                                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Label(stringResource(R.string.bridge_url_label), size = 13, muted = true)
+                                    BasicTextField(
+                                        value = bridgeUrlDraft,
+                                        onValueChange = { bridgeUrlDraft = it; speech.remoteBridgeUrl = it },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 15.sp),
+                                        cursorBrush = SolidColor(ink),
+                                        decorationBox = { field ->
+                                            Box { if (bridgeUrlDraft.isEmpty()) Label(stringResource(R.string.bridge_url_hint), muted = true, size = 15); field() }
+                                        }
+                                    )
+                                    Label(stringResource(R.string.bridge_token_label), size = 13, muted = true)
+                                    BasicTextField(
+                                        value = bridgeTokenDraft,
+                                        onValueChange = { bridgeTokenDraft = it; speech.remoteBridgeToken = it },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 15.sp),
+                                        cursorBrush = SolidColor(ink),
+                                        decorationBox = { field ->
+                                            Box { if (bridgeTokenDraft.isEmpty()) Label(stringResource(R.string.bridge_token_hint), muted = true, size = 15); field() }
+                                        }
+                                    )
+                                }
+                                Rule()
+                                Entry(
+                                    stringResource(if (bridgeTesting) R.string.bridge_testing else R.string.bridge_test),
+                                    note = bridgeTestStatus,
+                                    value = if (bridgeTesting) "" else "›",
+                                    action = if (bridgeTesting) null else {
+                                        {
+                                            bridgeTesting = true
+                                            bridgeTestStatus = null
+                                            val url = bridgeUrlDraft
+                                            val tok = bridgeTokenDraft
+                                            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+                                            Thread {
+                                                val res = RemoteSpeechClient.checkBridgeHealth(url, tok)
+                                                val msg = when (res) {
+                                                    is BridgeHealth.Ok -> "Connected · ${res.detail}"
+                                                    is BridgeHealth.Failed -> "Failed · ${res.reason}"
+                                                }
+                                                handler.post {
+                                                    bridgeTestStatus = msg
+                                                    bridgeTesting = false
+                                                }
+                                            }.start()
+                                        }
+                                    },
+                                    noteLines = 3
+                                )
+                                Rule()
+                                Entry(
+                                    stringResource(R.string.bridge_fallback_local),
+                                    stringResource(R.string.bridge_fallback_local_detail),
+                                    value = if (remoteFallback == RemoteFallback.Local) "✓" else "",
+                                    action = { speech.remoteFallback = RemoteFallback.Local }
+                                )
+                                Rule()
+                                Entry(
+                                    stringResource(R.string.bridge_fallback_elevenlabs),
+                                    stringResource(R.string.bridge_fallback_elevenlabs_detail),
+                                    value = if (remoteFallback == RemoteFallback.ElevenLabs) "✓" else "",
+                                    action = { speech.remoteFallback = RemoteFallback.ElevenLabs }
+                                )
+                                if (remoteFallback == RemoteFallback.ElevenLabs) {
+                                    Rule()
+                                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Label(stringResource(R.string.bridge_elevenlabs_key_label), size = 13, muted = true)
+                                        BasicTextField(
+                                            value = elevenLabsKeyDraft,
+                                            onValueChange = { elevenLabsKeyDraft = it; speech.elevenLabsApiKey = it },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 15.sp),
+                                            cursorBrush = SolidColor(ink),
+                                            decorationBox = { field ->
+                                                Box { if (elevenLabsKeyDraft.isEmpty()) Label(stringResource(R.string.bridge_elevenlabs_key_hint), muted = true, size = 15); field() }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     Page.Keyboard -> {
@@ -969,7 +1142,7 @@ private fun reflow(lines: List<String>) = buildString {
     Row(Modifier.fillMaxWidth().then(click).heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         RowTitle(title, note, noteLines, titleLines)
-        if (action != null && value.isNotEmpty()) Label(value, muted = true, size = if (value == "›") 22 else 15)
+        if (value.isNotEmpty() && (action != null || value != "›")) Label(value, muted = true, size = if (value == "›") 22 else 15)
     }
 }
 @Composable internal fun Toggle(title: String, note: String?, on: Boolean, enabled: Boolean = true, noteLines: Int = 2,

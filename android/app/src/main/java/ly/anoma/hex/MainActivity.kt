@@ -40,17 +40,19 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import ly.anoma.hex.bubble.BubbleStatus
 import ly.anoma.hex.keyboard.speechNote
 import ly.anoma.hex.speech.*
 import ly.anoma.hex.typing.TypingPreferences
 import ly.anoma.hex.updates.Updates
 
 internal data class Setup(val mic: Boolean = false, val enabled: Boolean = false, val chosen: Boolean = false,
-                         val micNeedsSettings: Boolean = false) {
-    val ready get() = mic && enabled && chosen
+                         val micNeedsSettings: Boolean = false, val bubble: Boolean = false) {
+    val ready get() = mic && (bubble || (enabled && chosen))
     /** Setup's one button: the next step Android needs a person for, in order, so a step already done is skipped. */
     val next get() = when {
         !mic -> if (micNeedsSettings) Next.MicrophoneSettings else Next.Microphone
+        bubble -> Next.Try
         !enabled -> Next.Keyboard
         !chosen -> Next.Choose
         else -> Next.Try
@@ -112,10 +114,12 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG) intent.getStringExtra("cpu_capacity")?.let { given ->
             SpeechModel.capacityOverride = given.split(',').map { it.trim().toIntOrNull() }
         }
-        for (name in listOf(Settings.Secure.DEFAULT_INPUT_METHOD, Settings.Secure.ENABLED_INPUT_METHODS))
+        for (name in listOf(Settings.Secure.DEFAULT_INPUT_METHOD, Settings.Secure.ENABLED_INPUT_METHODS,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES))
             contentResolver.registerContentObserver(Settings.Secure.getUriFor(name), false, changed)
         refresh()
         ModelStore.small.refresh(this)
+        ModelStore.largeTurbo.refresh(this)
         ModelStore.english.refresh(this)
         setContent {
             HexTheme {
@@ -128,7 +132,9 @@ class MainActivity : ComponentActivity() {
                     startPage = startPage)
                 else SetupScreen(page, setup, ::go, ::askForMic,
                     enable = { enabling = true; startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
-                    choose = { imm.showInputMethodPicker() }, model = model, download = ::downloadModel, rowAction = ::modelRowAction,
+                    choose = { imm.showInputMethodPicker() },
+                    openBubble = { BubbleStatus.openAccessibilitySettings(this) },
+                    model = model, download = ::downloadModel, rowAction = ::modelRowAction,
                     language = remember(LocalConfiguration.current) { speech.phoneLanguage })
             }
         }
@@ -162,7 +168,8 @@ class MainActivity : ComponentActivity() {
         val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (granted && prefs.getBoolean("asked", false)) prefs.edit().remove("asked").apply()
         setup = Setup(granted, id != null, id != null && id == selected,
-            prefs.getBoolean("asked", false) && !granted && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO))
+            prefs.getBoolean("asked", false) && !granted && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO),
+            BubbleStatus.isEnabled(this))
     }
 
     private fun askForMic() {
@@ -206,7 +213,7 @@ internal fun HexTheme(content: @Composable () -> Unit) {
 
 @Composable
 private fun SetupScreen(page: Int, setup: Setup, go: (Int) -> Unit, ask: () -> Unit, enable: () -> Unit, choose: () -> Unit,
-                        model: ModelStore.State, download: () -> Unit, rowAction: () -> Unit,
+                        openBubble: () -> Unit, model: ModelStore.State, download: () -> Unit, rowAction: () -> Unit,
                         language: PhoneLanguage) {
     val colors = MaterialTheme.colorScheme
     var text by remember(page) { mutableStateOf("") }
@@ -244,10 +251,11 @@ private fun SetupScreen(page: Int, setup: Setup, go: (Int) -> Unit, ask: () -> U
                                 if (setup.micNeedsSettings) R.string.setup_microphone_blocked else R.string.setup_microphone_note), setup.mic)
                             HorizontalDivider(color = colors.outline)
                             SetupRow(stringResource(R.string.setup_keyboard), stringResource(when {
+                                setup.bubble -> R.string.setup_keyboard_bubble
                                 setup.chosen -> R.string.setup_keyboard_chosen
                                 setup.enabled -> R.string.setup_keyboard_enabled
                                 else -> R.string.setup_keyboard_off
-                            }), setup.chosen)
+                            }), setup.bubble || setup.chosen)
                             HorizontalDivider(color = colors.outline)
                             ModelRow(model, rowAction)
                             HorizontalDivider(color = colors.outline)
@@ -255,6 +263,12 @@ private fun SetupScreen(page: Int, setup: Setup, go: (Int) -> Unit, ask: () -> U
                         }
                         // Said before Android's own warning, which every keyboard gets, so it isn't a surprise.
                         if (setup.next == Next.Keyboard) Detail(stringResource(R.string.setup_keyboard_warning))
+                        if (setup.mic && !setup.bubble && !setup.chosen) {
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(onClick = { download(); openBubble() }, modifier = Modifier.fillMaxWidth()) {
+                                Text(stringResource(R.string.setup_use_bubble))
+                            }
+                        }
                         Spacer(Modifier.height(16.dp))
                     }
                 }
