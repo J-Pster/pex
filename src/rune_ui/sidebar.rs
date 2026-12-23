@@ -45,6 +45,11 @@ static MEETINGS_ICON: Icon = Icon {
     view: 24.0,
     body: include_str!("../../assets/icons/meetings.svg"),
 };
+static MOBILE_ICON: Icon = Icon {
+    name: "hex-mobile",
+    view: 24.0,
+    body: include_str!("../../assets/icons/mobile.svg"),
+};
 #[cfg(hex_capture)]
 pub(super) static SCRAWL_ICON: Icon = Icon {
     name: "hex-scrawl",
@@ -70,6 +75,8 @@ pub(super) enum Pane {
     /// Recorded calls and their settings, or the setup screen while off.
     Meetings,
     History,
+    /// Native Mobile Bridge: connect PEX Android to this PC's GPU.
+    Mobile,
     /// Unified Capture: screenshots, recording, and Annotate, with its
     /// captures list and settings switched in the header.
     #[cfg(hex_capture)]
@@ -93,6 +100,7 @@ impl Pane {
         Pane::Modes,
         Pane::Meetings,
         Pane::History,
+        Pane::Mobile,
         #[cfg(hex_capture)]
         Pane::Capture,
         Pane::VoiceFilter,
@@ -133,6 +141,7 @@ impl Pane {
             Pane::Output => tr("Output"),
             Pane::Modes => tr("Modes"),
             Pane::History => tr("History"),
+            Pane::Mobile => tr("Mobile"),
             Pane::Meetings => tr("Meetings"),
             #[cfg(hex_capture)]
             Pane::Capture => tr("Capture"),
@@ -152,6 +161,7 @@ impl Pane {
             Pane::Output => "Output",
             Pane::Modes => "Modes",
             Pane::History => "History",
+            Pane::Mobile => "Mobile",
             Pane::Meetings => "Meetings",
             #[cfg(hex_capture)]
             Pane::Capture => "Capture",
@@ -169,6 +179,7 @@ impl Pane {
             Pane::Output => "nav-output",
             Pane::Modes => "nav-modes",
             Pane::History => "nav-history",
+            Pane::Mobile => "nav-mobile",
             Pane::Meetings => "nav-meetings",
             #[cfg(hex_capture)]
             Pane::Capture => "nav-capture",
@@ -186,6 +197,7 @@ impl Pane {
             Pane::Output => &OUTPUT_ICON,
             Pane::Modes => &MODES_ICON,
             Pane::History => &HISTORY_ICON,
+            Pane::Mobile => &MOBILE_ICON,
             Pane::Meetings => &MEETINGS_ICON,
             #[cfg(hex_capture)]
             Pane::Capture => &icons::CAMERA,

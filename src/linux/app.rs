@@ -480,6 +480,7 @@ pub(crate) fn run(
     let (control_calls, control_receiver) = mpsc::sync_channel(8);
     let (dictation_controls, dictations) = mpsc::sync_channel(8);
     let processing = crate::dictation::modes::ProcessingState::from_settings(&launch.settings);
+    let _mobile_bridge = crate::mobile_bridge::start_supervisor(shutdown);
     let local_api = crate::local_api::LocalApi::start_for_app(
         &event_path,
         control_calls,

@@ -76,6 +76,7 @@ mod lists;
 pub(crate) mod live_text;
 pub(crate) mod meeting_capsules;
 mod meetings;
+mod mobile;
 pub(crate) use self::meetings::meeting_import_failed;
 #[cfg(hex_capture)]
 mod captures;
@@ -609,6 +610,7 @@ pub(crate) struct Ui {
     platform: platform::PlatformState,
     host: platform::PlatformHost,
     meetings: meetings::MeetingsPane,
+    mobile: mobile::MobilePane,
     activity: activity::ActivityPane,
     /// HUD Lab's preset was copied since it last changed.
     hud_copied: bool,
@@ -764,6 +766,7 @@ impl Ui {
             platform: platform::PlatformState::new(platform::Capabilities::current()),
             host: platform::PlatformHost::Local(Default::default()),
             meetings,
+            mobile: mobile::MobilePane::default(),
             activity: activity::ActivityPane::default(),
             hud_copied: false,
             hud_saved: false,
@@ -1197,6 +1200,7 @@ impl Ui {
         self.meetings.delete_armed = None;
         self.meetings.selection.delete_armed = false;
         self.modes.delete_armed = None;
+        self.mobile.on_leave();
         #[cfg(hex_capture)]
         {
             self.captures.confirm_trash = None;
@@ -1219,6 +1223,11 @@ impl Ui {
         match pane {
             Pane::General => self.host.refresh_login_item(&mut self.platform),
             Pane::History => self.history.reload(self.settings.labs.history_stats),
+            Pane::Mobile => {
+                if self.live() {
+                    self.mobile.refresh(tx);
+                }
+            }
             Pane::HudLab => self.ask(platform::PlatformRequest::ConfigureHud(self.platform.hud)),
             #[cfg(hex_capture)]
             Pane::Capture => {
@@ -1504,6 +1513,7 @@ fn poll(ui: &mut Ui, clock: f64, tx: &mut Tx) -> bool {
     changed |= explainer::poll(ui, clock, on_screen, tx);
     changed |= sound_sets::poll(ui, clock, tx);
     changed |= agent_card::poll(ui, clock, tx);
+    changed |= mobile::poll(ui, tx);
     changed |= calls::poll(ui, clock, on_screen);
     #[cfg(hex_capture)]
     {
@@ -1549,6 +1559,7 @@ fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         ),
         Pane::Modes => modes::pane(ui, p, &mut layer),
         Pane::History => history::pane(ui, p, &mut layer),
+        Pane::Mobile => (Vec::new(), mobile::pane(ui, p)),
         Pane::Meetings => meetings::pane(ui, p, &mut layer),
         #[cfg(hex_capture)]
         Pane::Capture => (
