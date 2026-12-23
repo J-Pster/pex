@@ -60,7 +60,7 @@ impl Default for MobilePane {
             address: None,
             pending: None,
             reveal_token: false,
-            show_qr: true,
+            show_qr: false,
             copied: None,
             last_status: BridgeRuntimeStatus::Stopped,
             pending_pairs: Vec::new(),
@@ -108,6 +108,7 @@ impl MobilePane {
 
     pub(super) fn on_leave(&mut self) {
         self.reveal_token = false;
+        self.show_qr = false;
         self.copied = None;
     }
 }
