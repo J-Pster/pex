@@ -255,6 +255,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     var pcGpuHealth by remember { mutableStateOf<BridgeHealth?>(null) }
     var pcGpuChecking by remember { mutableStateOf(false) }
     var pcGpuUrlError by remember { mutableStateOf(false) }
+    var pcGpuConnecting by remember { mutableStateOf(false) }
+    var pcGpuDraftTesting by remember { mutableStateOf(false) }
+    var pcGpuDraftResult by remember { mutableStateOf<BridgeHealth?>(null) }
+    var bridgeServerExpanded by remember { mutableStateOf(false) }
     var pairDiscovering by remember { mutableStateOf(false) }
     var discoveredPcs by remember { mutableStateOf<List<DiscoveredPc>>(emptyList()) }
     var pairWaiting by remember { mutableStateOf<PairStartResult.Waiting?>(null) }
@@ -276,6 +280,76 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                 pcGpuChecking = false
             }
         }.start()
+    }
+
+    fun testDraftOnly(url: String, token: String) {
+        val cleanUrl = url.trim()
+        val cleanToken = token.trim()
+        if (cleanUrl.isBlank()) {
+            pcGpuDraftResult = BridgeHealth.Failed(context.getString(R.string.pc_gpu_needs_url))
+            return
+        }
+        if (pcGpuDraftTesting || pcGpuConnecting) return
+        pcGpuDraftTesting = true
+        pcGpuDraftResult = null
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread {
+            val res = RemoteSpeechClient.checkBridgeHealth(cleanUrl, cleanToken)
+            handler.post {
+                pcGpuDraftResult = res
+                pcGpuDraftTesting = false
+            }
+        }.start()
+    }
+
+    fun connectWithDraft(url: String, token: String) {
+        val cleanUrl = url.trim()
+        val cleanToken = token.trim()
+        if (cleanUrl.isBlank()) {
+            pcGpuDraftResult = BridgeHealth.Failed(context.getString(R.string.pc_gpu_needs_url))
+            return
+        }
+        if (pcGpuConnecting || pcGpuDraftTesting) return
+        pcGpuConnecting = true
+        pcGpuDraftResult = null
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread {
+            val res = RemoteSpeechClient.checkBridgeHealth(cleanUrl, cleanToken)
+            handler.post {
+                pcGpuConnecting = false
+                if (res is BridgeHealth.Ok) {
+                    bridgeUrlDraft = cleanUrl
+                    bridgeTokenDraft = cleanToken
+                    speech.remoteBridgeUrl = cleanUrl
+                    speech.remoteBridgeToken = cleanToken
+                    speech.remoteBridgeEnabled = true
+                    pcGpuHealth = res
+                    pcGpuUrlError = false
+                    pcGpuDraftResult = null
+                    bridgeServerExpanded = false
+                    pairWaiting = null
+                    discoveredPcs = emptyList()
+                    pairMessage = null
+                } else {
+                    pcGpuDraftResult = res
+                }
+            }
+        }.start()
+    }
+
+    fun disconnectPcGpu() {
+        speech.remoteBridgeEnabled = false
+        speech.remoteBridgeUrl = ""
+        speech.remoteBridgeToken = ""
+        bridgeUrlDraft = ""
+        bridgeTokenDraft = ""
+        pcGpuHealth = null
+        pcGpuDraftResult = null
+        pcGpuUrlError = false
+        bridgeServerExpanded = false
+        pairWaiting = null
+        discoveredPcs = emptyList()
+        pairMessage = null
     }
 
     fun applyPairedCredentials(url: String, token: String, host: String?) {
@@ -1298,6 +1372,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                         }
                     }
                     Page.PcGpu -> {
+                        val savedUrl = remember(revision) { speech.remoteBridgeUrl.trim() }
+                        val savedToken = remember(revision) { speech.remoteBridgeToken.trim() }
+                        val isPaired = savedUrl.isNotBlank() && savedToken.isNotBlank()
+                        val displayHost = savedUrl.removePrefix("http://").removePrefix("https://")
                         val statusDot = when {
                             pcGpuHealth is BridgeHealth.Ok -> HexLedGreen
                             pcGpuChecking -> HexLedAmber
@@ -1310,130 +1388,150 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             pcGpuHealth is BridgeHealth.Failed -> stringResource(R.string.pc_gpu_status_offline, (pcGpuHealth as BridgeHealth.Failed).reason)
                             else -> stringResource(R.string.pc_gpu_status_not_configured)
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SectionHeader(stringResource(R.string.section_connection))
-                            Card {
-                                Row(
-                                    Modifier.fillMaxWidth().padding(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Box(Modifier.size(10.dp).clip(CircleShape).background(statusDot))
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Label(statusLabel, weight = FontWeight.SemiBold, lines = 2)
-                                        Label(stringResource(R.string.pc_gpu_subtitle), size = 13, muted = true, lines = 2)
-                                    }
-                                }
-                                Rule()
-                                Toggle(
-                                    stringResource(R.string.pc_gpu_enable),
-                                    if (pcGpuUrlError) stringResource(R.string.pc_gpu_needs_url) else null,
-                                    remoteBridgeEnabled,
-                                    noteLines = 2
-                                ) { on ->
-                                    if (on && bridgeUrlDraft.isBlank()) {
-                                        pcGpuUrlError = true
-                                    } else {
-                                        pcGpuUrlError = false
-                                        speech.remoteBridgeEnabled = on
-                                        if (on) probePcGpu(bridgeUrlDraft, bridgeTokenDraft)
-                                    }
-                                }
-                                if (remoteBridgeEnabled) {
-                                    Rule()
-                                    Box(Modifier.fillMaxWidth().padding(14.dp)) {
-                                        InlineLanguagePicker(
-                                            selected = selectedLanguage,
-                                            onSelect = { speech.language = it }
-                                        )
-                                    }
-                                }
-                            }
-                        }
 
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SectionHeader(stringResource(R.string.section_quick_pair))
-                            Card {
-                                Column(
-                                    Modifier.fillMaxWidth().padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
+                        if (isPaired) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SectionHeader(stringResource(R.string.section_connection))
+                                Card {
                                     Row(
-                                        Modifier.fillMaxWidth(),
+                                        Modifier.fillMaxWidth().padding(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(Modifier.size(10.dp).clip(CircleShape).background(statusDot))
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Label(statusLabel, weight = FontWeight.SemiBold, lines = 2)
+                                            BasicText(
+                                                displayHost,
+                                                style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colorResource(R.color.quiet)),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Rule()
+                                    Toggle(
+                                        stringResource(R.string.pc_gpu_enable),
+                                        null,
+                                        remoteBridgeEnabled,
+                                        noteLines = 2
+                                    ) { on ->
+                                        speech.remoteBridgeEnabled = on
+                                        if (on) probePcGpu(savedUrl, savedToken)
+                                    }
+                                    if (remoteBridgeEnabled) {
+                                        Rule()
+                                        Box(Modifier.fillMaxWidth().padding(14.dp)) {
+                                            InlineLanguagePicker(
+                                                selected = selectedLanguage,
+                                                onSelect = { speech.language = it }
+                                            )
+                                        }
+                                    }
+                                    Rule()
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         PillButton(
-                                            text = stringResource(if (pairDiscovering) R.string.quick_pair_searching else R.string.quick_pair_find_pc),
-                                            primary = true,
-                                            enabled = !pairDiscovering && pairWaiting == null,
-                                            mod = Modifier.weight(1f)
-                                        ) { startFindMyPc() }
-                                        PillButton(
-                                            text = stringResource(R.string.quick_pair_scan_qr),
+                                            text = stringResource(if (pcGpuChecking) R.string.bridge_testing else R.string.bridge_test),
                                             primary = false,
-                                            enabled = !pairDiscovering,
+                                            enabled = !pcGpuChecking,
                                             mod = Modifier.weight(1f)
-                                        ) { startQrScan() }
+                                        ) { probePcGpu(savedUrl, savedToken) }
+                                        PillButton(
+                                            text = stringResource(R.string.pc_gpu_disconnect),
+                                            primary = false,
+                                            mod = Modifier.weight(1f)
+                                        ) { disconnectPcGpu() }
                                     }
-                                    val waiting = pairWaiting
-                                    if (waiting != null) {
-                                        Column(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(colorResource(R.color.page))
-                                                .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(12.dp))
-                                                .padding(14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                }
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SectionHeader(stringResource(R.string.section_quick_pair))
+                                Card {
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            Label(stringResource(R.string.quick_pair_waiting, waiting.host), weight = FontWeight.SemiBold)
-                                            Label(waiting.code, size = 26, weight = FontWeight.Bold)
-                                            Label(stringResource(R.string.quick_pair_code_note), size = 12, muted = true, lines = 2)
-                                            Box(Modifier.padding(top = 4.dp)) {
-                                                PillButton(
-                                                    text = stringResource(R.string.quick_pair_cancel),
-                                                    primary = false
-                                                ) { pairWaiting = null }
-                                            }
+                                            PillButton(
+                                                text = stringResource(if (pairDiscovering) R.string.quick_pair_searching else R.string.quick_pair_find_pc),
+                                                primary = true,
+                                                enabled = !pairDiscovering && pairWaiting == null,
+                                                mod = Modifier.weight(1f)
+                                            ) { startFindMyPc() }
+                                            PillButton(
+                                                text = stringResource(R.string.quick_pair_scan_qr),
+                                                primary = false,
+                                                enabled = !pairDiscovering,
+                                                mod = Modifier.weight(1f)
+                                            ) { startQrScan() }
                                         }
-                                    } else if (discoveredPcs.isNotEmpty()) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            discoveredPcs.forEach { pc ->
-                                                Row(
-                                                    Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(colorResource(R.color.page))
-                                                        .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(12.dp))
-                                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                                ) {
-                                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                        Label(pc.host, weight = FontWeight.SemiBold)
-                                                        Label(pc.preferredUrl, size = 12, muted = true)
-                                                    }
+                                        val waiting = pairWaiting
+                                        if (waiting != null) {
+                                            Column(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(colorResource(R.color.page))
+                                                    .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(12.dp))
+                                                    .padding(14.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Label(stringResource(R.string.quick_pair_waiting, waiting.host), weight = FontWeight.SemiBold)
+                                                Label(waiting.code, size = 26, weight = FontWeight.Bold)
+                                                Label(stringResource(R.string.quick_pair_code_note), size = 12, muted = true, lines = 2)
+                                                Box(Modifier.padding(top = 4.dp)) {
                                                     PillButton(
-                                                        text = stringResource(R.string.quick_pair_connect),
-                                                        primary = true,
-                                                        enabled = !pairDiscovering
-                                                    ) { startPairWithPc(pc) }
+                                                        text = stringResource(R.string.quick_pair_cancel),
+                                                        primary = false
+                                                    ) { pairWaiting = null }
+                                                }
+                                            }
+                                        } else if (discoveredPcs.isNotEmpty()) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                discoveredPcs.forEach { pc ->
+                                                    Row(
+                                                        Modifier
+                                                            .fillMaxWidth()
+                                                            .clip(RoundedCornerShape(12.dp))
+                                                            .background(colorResource(R.color.page))
+                                                            .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(12.dp))
+                                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                    ) {
+                                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                            Label(pc.host, weight = FontWeight.SemiBold)
+                                                            Label(pc.preferredUrl, size = 12, muted = true)
+                                                        }
+                                                        PillButton(
+                                                            text = stringResource(R.string.quick_pair_connect),
+                                                            primary = true,
+                                                            enabled = !pairDiscovering
+                                                        ) { startPairWithPc(pc) }
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
-                                    val statusMessage = pairMessage ?: if (waiting == null && discoveredPcs.isEmpty()) {
-                                        stringResource(R.string.quick_pair_hint)
-                                    } else {
-                                        null
-                                    }
-                                    if (statusMessage != null) {
-                                        Label(
-                                            statusMessage,
-                                            size = 13,
-                                            muted = true,
-                                            lines = 3
-                                        )
+                                        val statusMessage = pairMessage ?: if (waiting == null && discoveredPcs.isEmpty()) {
+                                            stringResource(R.string.quick_pair_hint)
+                                        } else {
+                                            null
+                                        }
+                                        if (statusMessage != null) {
+                                            Label(
+                                                statusMessage,
+                                                size = 13,
+                                                muted = true,
+                                                lines = 3
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1442,26 +1540,109 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SectionHeader(stringResource(R.string.section_bridge_server))
                             Card {
-                                Column(Modifier.fillMaxWidth().padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    HexFormField(
-                                        label = stringResource(R.string.bridge_url_label),
-                                        value = bridgeUrlDraft,
-                                        placeholder = stringResource(R.string.bridge_url_hint),
-                                        onValueChange = { bridgeUrlDraft = it; speech.remoteBridgeUrl = it; pcGpuUrlError = false }
-                                    )
-                                    HexFormField(
-                                        label = stringResource(R.string.bridge_token_label),
-                                        value = bridgeTokenDraft,
-                                        placeholder = stringResource(R.string.bridge_token_hint),
-                                        onValueChange = { bridgeTokenDraft = it; speech.remoteBridgeToken = it }
-                                    )
-                                    PillButton(
-                                        text = stringResource(if (pcGpuChecking) R.string.bridge_testing else R.string.bridge_test),
-                                        primary = true,
-                                        enabled = !pcGpuChecking,
-                                        mod = Modifier.fillMaxWidth()
-                                    ) { probePcGpu(bridgeUrlDraft, bridgeTokenDraft) }
+                                if (isPaired) {
+                                    Row(
+                                        Modifier.fillMaxWidth()
+                                            .clickable(role = Role.Button) {
+                                                bridgeServerExpanded = !bridgeServerExpanded
+                                                if (bridgeServerExpanded) {
+                                                    bridgeUrlDraft = savedUrl
+                                                    bridgeTokenDraft = savedToken
+                                                    pcGpuDraftResult = null
+                                                }
+                                            }
+                                            .heightIn(min = 52.dp)
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Label(stringResource(R.string.section_bridge_server), weight = FontWeight.Medium)
+                                            BasicText(
+                                                displayHost,
+                                                style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colorResource(R.color.quiet)),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Label(
+                                            stringResource(if (bridgeServerExpanded) R.string.pc_gpu_hide_server else R.string.pc_gpu_edit_server),
+                                            size = 13,
+                                            weight = FontWeight.SemiBold,
+                                            muted = true
+                                        )
+                                    }
+                                }
+                                AnimatedVisibility(
+                                    visible = !isPaired || bridgeServerExpanded,
+                                    enter = expandVertically(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) + fadeIn(),
+                                    exit = shrinkVertically(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) + fadeOut()
+                                ) {
+                                    Column {
+                                        if (isPaired) Rule()
+                                        Column(
+                                            Modifier.fillMaxWidth().padding(16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            HexFormField(
+                                                label = stringResource(R.string.bridge_url_label),
+                                                value = bridgeUrlDraft,
+                                                placeholder = stringResource(R.string.bridge_url_hint),
+                                                onValueChange = { bridgeUrlDraft = it; pcGpuDraftResult = null; pcGpuUrlError = false }
+                                            )
+                                            HexFormField(
+                                                label = stringResource(R.string.bridge_token_label),
+                                                value = bridgeTokenDraft,
+                                                placeholder = stringResource(R.string.bridge_token_hint),
+                                                onValueChange = { bridgeTokenDraft = it; pcGpuDraftResult = null },
+                                                secret = true
+                                            )
+                                            val draftRes = pcGpuDraftResult
+                                            if (draftRes != null) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Box(
+                                                        Modifier.size(8.dp).clip(CircleShape)
+                                                            .background(if (draftRes is BridgeHealth.Ok) HexLedGreen else HexLedRed)
+                                                    )
+                                                    Label(
+                                                        text = when (draftRes) {
+                                                            is BridgeHealth.Ok -> stringResource(R.string.pc_gpu_test_ok, draftRes.detail)
+                                                            is BridgeHealth.Failed -> stringResource(R.string.pc_gpu_test_failed, draftRes.reason)
+                                                        },
+                                                        size = 12,
+                                                        muted = true,
+                                                        lines = 2
+                                                    )
+                                                }
+                                            }
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                PillButton(
+                                                    text = stringResource(if (pcGpuDraftTesting) R.string.bridge_testing else R.string.pc_gpu_test_only),
+                                                    primary = false,
+                                                    enabled = !pcGpuDraftTesting && !pcGpuConnecting,
+                                                    mod = Modifier.weight(1f)
+                                                ) { testDraftOnly(bridgeUrlDraft, bridgeTokenDraft) }
+                                                PillButton(
+                                                    text = stringResource(
+                                                        when {
+                                                            pcGpuConnecting -> R.string.pc_gpu_connecting
+                                                            isPaired -> R.string.pc_gpu_save_connect
+                                                            else -> R.string.pc_gpu_connect
+                                                        }
+                                                    ),
+                                                    primary = true,
+                                                    enabled = !pcGpuConnecting && !pcGpuDraftTesting,
+                                                    mod = Modifier.weight(1f)
+                                                ) { connectWithDraft(bridgeUrlDraft, bridgeTokenDraft) }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1489,7 +1670,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                             label = stringResource(R.string.bridge_elevenlabs_key_label),
                                             value = elevenLabsKeyDraft,
                                             placeholder = stringResource(R.string.bridge_elevenlabs_key_hint),
-                                            onValueChange = { elevenLabsKeyDraft = it; speech.elevenLabsApiKey = it }
+                                            onValueChange = { elevenLabsKeyDraft = it; speech.elevenLabsApiKey = it },
+                                            secret = true
                                         )
                                     }
                                 }

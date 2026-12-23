@@ -658,4 +658,13 @@
     <string name="quick_pair_expired">Pairing request timed out. Try again.</string>
     <string name="quick_pair_qr_invalid">Not a valid PEX pairing QR code.</string>
     <string name="quick_pair_connect">Connect</string>
+    <string name="pc_gpu_connect">Connect</string>
+    <string name="pc_gpu_connecting">Connecting…</string>
+    <string name="pc_gpu_save_connect">Save &amp; connect</string>
+    <string name="pc_gpu_disconnect">Disconnect</string>
+    <string name="pc_gpu_test_only">Test</string>
+    <string name="pc_gpu_test_ok">Reachable · %1$s</string>
+    <string name="pc_gpu_test_failed">Test failed · %1$s</string>
+    <string name="pc_gpu_edit_server">Edit</string>
+    <string name="pc_gpu_hide_server">Hide</string>
 </resources>
