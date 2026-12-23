@@ -15,10 +15,19 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -26,8 +35,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -40,17 +55,19 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import ly.anoma.hex.bubble.BubbleStatus
 import ly.anoma.hex.keyboard.speechNote
 import ly.anoma.hex.speech.*
 import ly.anoma.hex.typing.TypingPreferences
 import ly.anoma.hex.updates.Updates
 
 internal data class Setup(val mic: Boolean = false, val enabled: Boolean = false, val chosen: Boolean = false,
-                         val micNeedsSettings: Boolean = false) {
-    val ready get() = mic && enabled && chosen
+                         val micNeedsSettings: Boolean = false, val bubble: Boolean = false) {
+    val ready get() = mic && (bubble || (enabled && chosen))
     /** Setup's one button: the next step Android needs a person for, in order, so a step already done is skipped. */
     val next get() = when {
         !mic -> if (micNeedsSettings) Next.MicrophoneSettings else Next.Microphone
+        bubble -> Next.Try
         !enabled -> Next.Keyboard
         !chosen -> Next.Choose
         else -> Next.Try
@@ -96,8 +113,10 @@ class MainActivity : ComponentActivity() {
             // Home's Dictate bar too: onStop cancels, so the screen mustn't sleep mid-dictation.
             update = { next, reason -> phase = next; notice = speechNote(reason); window.keepAwake(next) },
             meter = {}, insert = { text, _, _, _ -> transcript = text })
-        // Setup is page 1 and its try page 2 (page 0, the welcome before them, is now part of page 1); Home is 3.
-        page = prefs.getInt("page", 1).coerceIn(1, 3)
+        // Page 1: Welcome & Mic, Page 2: Choose Input Mode (Bubble vs Keyboard), Page 3: Try it, Page 4: Home.
+        // Migrate legacy saved page 3 (old Home) to 4 if setup is already complete.
+        val savedPage = prefs.getInt("page", 1)
+        page = if (savedPage == 3 && prefs.getBoolean("setupV2", false).not()) 4 else savedPage.coerceIn(1, 4)
         // The keyboard's Settings tool opens Hex on its Keyboard page for the launch that carried the extra.
         // The task keeps its base intent, so a Recents relaunch still carries it: a restored or history
         // launch ignores it.
@@ -112,23 +131,29 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG) intent.getStringExtra("cpu_capacity")?.let { given ->
             SpeechModel.capacityOverride = given.split(',').map { it.trim().toIntOrNull() }
         }
-        for (name in listOf(Settings.Secure.DEFAULT_INPUT_METHOD, Settings.Secure.ENABLED_INPUT_METHODS))
+        for (name in listOf(Settings.Secure.DEFAULT_INPUT_METHOD, Settings.Secure.ENABLED_INPUT_METHODS,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES))
             contentResolver.registerContentObserver(Settings.Secure.getUriFor(name), false, changed)
         refresh()
         ModelStore.small.refresh(this)
+        ModelStore.largeTurbo.refresh(this)
+        ModelStore.parakeetV3.refresh(this)
         ModelStore.english.refresh(this)
         setContent {
             HexTheme {
                 BackHandler(page == 2) { go(1) }
-                BackHandler(page == 1 && setup.ready) { go(3) }
+                BackHandler(page == 3) { go(2) }
+                BackHandler(page == 1 && setup.ready) { go(4) }
                 val model = ModelStore.small.state.collectAsState().value
-                if (page == 3) HexSettings(setup, speech, typing, model, ::modelRowAction,
+                if (page == 4) HexSettings(setup, speech, typing, model, ::modelRowAction,
                     phase, transcript, notice, ::dictate, { capture.cancel(sound = true) }, { transcript = "" }, { go(it) },
                     { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
                     startPage = startPage)
                 else SetupScreen(page, setup, ::go, ::askForMic,
                     enable = { enabling = true; startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
-                    choose = { imm.showInputMethodPicker() }, model = model, download = ::downloadModel, rowAction = ::modelRowAction,
+                    choose = { imm.showInputMethodPicker() },
+                    openBubble = { BubbleStatus.openAccessibilitySettings(this) },
+                    model = model, download = ::downloadModel, rowAction = ::modelRowAction,
                     language = remember(LocalConfiguration.current) { speech.phoneLanguage })
             }
         }
@@ -151,10 +176,10 @@ class MainActivity : ComponentActivity() {
         else ModelStore.small.download(this)
     }
     private fun go(target: Int) {
-        val next = target.coerceIn(1, 3)
-        if (page == 3 && next != 3) { capture.cancel(); transcript = "" }
+        val next = target.coerceIn(1, 4)
+        if (page == 4 && next != 4) { capture.cancel(); transcript = "" }
         page = next
-        prefs.edit().putInt("page", next).apply()
+        prefs.edit().putInt("page", next).putBoolean("setupV2", true).apply()
     }
     private fun refresh() {
         val id = imm.enabledInputMethodList.firstOrNull { it.packageName == packageName }?.id
@@ -162,7 +187,8 @@ class MainActivity : ComponentActivity() {
         val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (granted && prefs.getBoolean("asked", false)) prefs.edit().remove("asked").apply()
         setup = Setup(granted, id != null, id != null && id == selected,
-            prefs.getBoolean("asked", false) && !granted && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO))
+            prefs.getBoolean("asked", false) && !granted && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO),
+            BubbleStatus.isEnabled(this))
     }
 
     private fun askForMic() {
@@ -183,10 +209,10 @@ class MainActivity : ComponentActivity() {
         refresh()
         // Android asks for two steps (turn Hex on, then pick it); this saves the second tap. Android only shows
         // the picker to the window it already treats as focused, which it learns just after this call.
-        if (enabling && page == 1) {
+        if (enabling && page == 2) {
             enabling = false
             if (setup.enabled && !setup.chosen) window.decorView.postDelayed({
-                if (hasWindowFocus() && page == 1 && !setup.chosen) imm.showInputMethodPicker()
+                if (hasWindowFocus() && page == 2 && !setup.chosen) imm.showInputMethodPicker()
             }, 300)
         }
     }
@@ -206,16 +232,19 @@ internal fun HexTheme(content: @Composable () -> Unit) {
 
 @Composable
 private fun SetupScreen(page: Int, setup: Setup, go: (Int) -> Unit, ask: () -> Unit, enable: () -> Unit, choose: () -> Unit,
-                        model: ModelStore.State, download: () -> Unit, rowAction: () -> Unit,
+                        openBubble: () -> Unit, model: ModelStore.State, download: () -> Unit, rowAction: () -> Unit,
                         language: PhoneLanguage) {
     val colors = MaterialTheme.colorScheme
     var text by remember(page) { mutableStateOf("") }
+    // Interactive preview selection on Step 2 (0 = Bubble, 1 = Keyboard)
+    var selectedMode by remember(page) { mutableIntStateOf(if (setup.chosen && !setup.bubble) 1 else 0) }
+    var previewTick by remember(page) { mutableIntStateOf(0) }
     val keyboard = LocalSoftwareKeyboardController.current
     Surface(Modifier.fillMaxSize()) {
         Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().fillMaxHeight().padding(horizontal = 24.dp)) {
                 Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (page == 2) IconButton(onClick = { go(1) }) {
+                    if (page > 1) IconButton(onClick = { go(page - 1) }) {
                         Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back), Modifier.size(22.dp))
                     } else {
                         Icon(painterResource(R.drawable.hex_mark), null, Modifier.size(24.dp))
@@ -224,64 +253,311 @@ private fun SetupScreen(page: Int, setup: Setup, go: (Int) -> Unit, ask: () -> U
                     }
                 }
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    if (page == 2) Practice(text, { text = it }, setup, choose, model)
-                    else {
-                        // Moves on by itself once the last step is done here, as iPhone Hex's setup does
-                        // (not when Back returns to a page that was already done).
-                        var wasReady by remember { mutableStateOf(setup.ready) }
-                        LaunchedEffect(setup.ready) {
-                            if (setup.ready && !wasReady) { delay(800); go(2) }
-                            wasReady = setup.ready
+                    when (page) {
+                        1 -> {
+                            Spacer(Modifier.height(16.dp))
+                            OnDevice()
+                            Spacer(Modifier.height(14.dp))
+                            Heading(stringResource(R.string.setup_welcome_title))
+                            Spacer(Modifier.height(24.dp))
+                            Column(Modifier.fillMaxWidth().background(colors.surfaceVariant, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 16.dp)) {
+                                SetupRow(stringResource(R.string.setup_microphone), stringResource(
+                                    if (setup.micNeedsSettings) R.string.setup_microphone_blocked else R.string.setup_microphone_note), setup.mic)
+                                HorizontalDivider(color = colors.outline)
+                                ModelRow(model, rowAction)
+                                HorizontalDivider(color = colors.outline)
+                                SetupRow(stringResource(R.string.setup_language), languageNote(language), false)
+                            }
+                            Spacer(Modifier.height(16.dp))
                         }
-                        Spacer(Modifier.height(20.dp))
-                        OnDevice()
-                        Spacer(Modifier.height(14.dp))
-                        Heading(stringResource(R.string.setup_welcome_title))
-                        Spacer(Modifier.height(24.dp))
-                        Column(Modifier.fillMaxWidth().background(colors.surfaceVariant, RoundedCornerShape(16.dp))
-                            .padding(horizontal = 16.dp)) {
-                            SetupRow(stringResource(R.string.setup_microphone), stringResource(
-                                if (setup.micNeedsSettings) R.string.setup_microphone_blocked else R.string.setup_microphone_note), setup.mic)
-                            HorizontalDivider(color = colors.outline)
-                            SetupRow(stringResource(R.string.setup_keyboard), stringResource(when {
-                                setup.chosen -> R.string.setup_keyboard_chosen
-                                setup.enabled -> R.string.setup_keyboard_enabled
-                                else -> R.string.setup_keyboard_off
-                            }), setup.chosen)
-                            HorizontalDivider(color = colors.outline)
-                            ModelRow(model, rowAction)
-                            HorizontalDivider(color = colors.outline)
-                            SetupRow(stringResource(R.string.setup_language), languageNote(language), false)
+                        2 -> {
+                            Spacer(Modifier.height(8.dp))
+                            Heading(stringResource(R.string.setup_mode_title))
+                            Detail(stringResource(R.string.setup_mode_detail))
+                            Spacer(Modifier.height(20.dp))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                InteractiveModePreviewCard(
+                                    title = stringResource(R.string.setup_mode_bubble_title),
+                                    subtitle = stringResource(R.string.setup_mode_bubble_badge),
+                                    active = setup.bubble,
+                                    selected = selectedMode == 0,
+                                    isBubble = true,
+                                    pulseTick = if (selectedMode == 0) previewTick else 0,
+                                    modifier = Modifier.weight(1f),
+                                    onSelect = { selectedMode = 0; previewTick++ }
+                                )
+                                InteractiveModePreviewCard(
+                                    title = stringResource(R.string.setup_mode_keyboard_title),
+                                    subtitle = stringResource(R.string.setup_mode_keyboard_badge),
+                                    active = setup.chosen,
+                                    selected = selectedMode == 1,
+                                    isBubble = false,
+                                    pulseTick = if (selectedMode == 1) previewTick else 0,
+                                    modifier = Modifier.weight(1f),
+                                    onSelect = { selectedMode = 1; previewTick++ }
+                                )
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            // Short 1-line caption for whichever preview is selected
+                            Text(
+                                stringResource(if (selectedMode == 0) R.string.setup_mode_bubble_desc else R.string.setup_mode_keyboard_desc),
+                                color = colors.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Spacer(Modifier.height(16.dp))
                         }
-                        // Said before Android's own warning, which every keyboard gets, so it isn't a surprise.
-                        if (setup.next == Next.Keyboard) Detail(stringResource(R.string.setup_keyboard_warning))
-                        Spacer(Modifier.height(16.dp))
+                        else -> Practice(text, { text = it }, setup, choose, model)
                     }
                 }
-                if (page == 2 && text.isBlank()) {
-                    TextButton(onClick = { keyboard?.hide(); go(3) }, modifier = Modifier.align(Alignment.End)) {
-                        Text(stringResource(R.string.setup_skip))
-                    }
-                } else {
-                    val next = setup.next
-                    Button(onClick = {
-                        if (page == 2) { keyboard?.hide(); go(3) }
-                        else {
-                            // The first tap starts the speech model's download, as Get started did.
+                when (page) {
+                    1 -> {
+                        Button(onClick = {
                             download()
-                            when (next) {
-                                Next.Microphone, Next.MicrophoneSettings -> ask()
-                                Next.Keyboard -> enable()
-                                Next.Choose -> choose()
-                                Next.Try -> go(2)
+                            if (!setup.mic) ask() else go(2)
+                        }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                            val label = when {
+                                !setup.mic && setup.micNeedsSettings -> R.string.setup_next_settings
+                                !setup.mic -> R.string.setup_next_microphone
+                                else -> R.string.setup_next
+                            }
+                            Text(stringResource(label), style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+                    2 -> {
+                        val selectedReady = if (selectedMode == 0) setup.bubble else setup.chosen
+                        val primaryActionLabel = when {
+                            selectedReady -> R.string.setup_continue
+                            selectedMode == 0 -> R.string.setup_mode_bubble_action
+                            setup.enabled -> R.string.setup_mode_keyboard_choose
+                            else -> R.string.setup_mode_keyboard_enable
+                        }
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                download()
+                                when {
+                                    selectedReady -> go(3)
+                                    selectedMode == 0 -> openBubble()
+                                    !setup.enabled -> enable()
+                                    else -> choose()
+                                }
+                            }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                                Text(stringResource(primaryActionLabel), style = MaterialTheme.typography.titleMedium)
+                            }
+                            if (!setup.bubble && !setup.chosen) {
+                                TextButton(onClick = { go(4) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                                    Text(stringResource(R.string.setup_skip))
+                                }
                             }
                         }
-                    }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                        Text(stringResource(if (page == 2) R.string.setup_done else next.label), style = MaterialTheme.typography.titleMedium)
+                    }
+                    else -> {
+                        if (text.isBlank()) {
+                            TextButton(onClick = { keyboard?.hide(); go(4) }, modifier = Modifier.align(Alignment.End)) {
+                                Text(stringResource(R.string.setup_skip))
+                            }
+                        } else {
+                            Button(onClick = { keyboard?.hide(); go(4) }, shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                                Text(stringResource(R.string.setup_done), style = MaterialTheme.typography.titleMedium)
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun InteractiveModePreviewCard(
+    title: String,
+    subtitle: String,
+    active: Boolean,
+    selected: Boolean,
+    isBubble: Boolean,
+    pulseTick: Int,
+    modifier: Modifier = Modifier,
+    onSelect: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val ink = colors.onSurface
+    val surface = colors.surface
+    val muted = colors.onSurfaceVariant
+    val outline = colors.outline
+
+    // Brief interactive animation when the user taps this preview card
+    var demoPlaying by remember(pulseTick) { mutableStateOf(pulseTick > 0) }
+    LaunchedEffect(pulseTick) {
+        if (pulseTick > 0) {
+            demoPlaying = true
+            delay(1300)
+            demoPlaying = false
+        }
+    }
+
+    val pillWidth by animateDpAsState(
+        targetValue = if (selected && demoPlaying) 64.dp else 28.dp,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "previewPillWidth"
+    )
+    Column(
+        modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(colors.surfaceVariant)
+            .border(if (selected) 2.dp else 1.dp, if (selected) ink else outline, RoundedCornerShape(18.dp))
+            .clickable(onClick = onSelect)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Miniature interactive phone mockup (V2: authentic staggered QWERTY + wide spacebar)
+        Box(
+            Modifier.fillMaxWidth()
+                .height(178.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(surface)
+                .border(1.dp, outline.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val chatPadX = 10.dp.toPx()
+
+                // Chat area (top ~50%)
+                val msgMuted = muted.copy(alpha = 0.16f)
+                val msgActive = if (selected) ink.copy(alpha = if (demoPlaying) 0.90f else 0.78f) else muted.copy(alpha = 0.24f)
+                drawRoundRect(msgMuted, Offset(chatPadX, 12.dp.toPx()), Size(w * 0.56f, 11.dp.toPx()), CornerRadius(6.dp.toPx(), 6.dp.toPx()))
+                drawRoundRect(msgActive, Offset(w - chatPadX - w * 0.62f, 29.dp.toPx()), Size(w * 0.62f, 13.dp.toPx()), CornerRadius(6.dp.toPx(), 6.dp.toPx()))
+                // Input composer bar above keyboard
+                val kbTop = h * 0.51f
+                drawRoundRect(muted.copy(alpha = 0.11f), Offset(chatPadX, kbTop - 22.dp.toPx()), Size(w - chatPadX * 2f, 15.dp.toPx()), CornerRadius(8.dp.toPx(), 8.dp.toPx()))
+
+                // Keyboard deck background
+                val kbBg = muted.copy(alpha = 0.14f)
+                drawRect(kbBg, Offset(0f, kbTop), Size(w, h - kbTop))
+
+                val padX = 5.dp.toPx()
+                val gapX = 2.5.dp.toPx()
+                val gapY = 3.5.dp.toPx()
+                val keySurface = surface
+                val modSurface = muted.copy(alpha = 0.30f)
+                val keyCorner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+
+                // Top suggestion / toolbar strip
+                val stripTop = kbTop + 4.dp.toPx()
+                val stripH = 12.dp.toPx()
+                if (!isBubble) {
+                    val hkW = 18.dp.toPx()
+                    val hkLeft = w - padX - hkW
+                    val hkColor = if (selected) Color(0xFF2E9E5B) else ink
+                    drawRoundRect(
+                        color = hkColor,
+                        topLeft = Offset(hkLeft, stripTop),
+                        size = Size(hkW, stripH),
+                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                    )
+                    // Subtle white center dot/mark inside Hex key so it reads distinctly from Enter
+                    drawCircle(
+                        color = Color.White,
+                        radius = 2.4.dp.toPx(),
+                        center = Offset(hkLeft + hkW / 2f, stripTop + stripH / 2f)
+                    )
+                }
+
+                // 4 authentic staggered QWERTY rows
+                val rowsTop = stripTop + stripH + 4.dp.toPx()
+                val availH = (h - rowsTop - 6.dp.toPx()).coerceAtLeast(36f)
+                val rowH = (availH - gapY * 3f) / 4f
+                val innerW = w - padX * 2f
+
+                // Row 1: 10 keys (QWERTYUIOP)
+                val k10W = (innerW - gapX * 9f) / 10f
+                for (c in 0 until 10) {
+                    drawRoundRect(keySurface, Offset(padX + c * (k10W + gapX), rowsTop), Size(k10W, rowH), keyCorner)
+                }
+
+                // Row 2: 9 staggered keys (ASDFGHJKL)
+                val r2Y = rowsTop + rowH + gapY
+                val r2Indent = k10W * 0.5f
+                val r2InnerW = innerW - r2Indent * 2f
+                val k9W = (r2InnerW - gapX * 8f) / 9f
+                for (c in 0 until 9) {
+                    drawRoundRect(keySurface, Offset(padX + r2Indent + c * (k9W + gapX), r2Y), Size(k9W, rowH), keyCorner)
+                }
+
+                // Row 3: Shift + 7 keys + Backspace
+                val r3Y = r2Y + rowH + gapY
+                val modW = k10W * 1.45f
+                drawRoundRect(modSurface, Offset(padX, r3Y), Size(modW, rowH), keyCorner)
+                drawRoundRect(modSurface, Offset(w - padX - modW, r3Y), Size(modW, rowH), keyCorner)
+                val r3MidLeft = padX + modW + gapX * 1.4f
+                val r3MidW = (w - padX - modW - gapX * 1.4f) - r3MidLeft
+                val k7W = (r3MidW - gapX * 6f) / 7f
+                for (c in 0 until 7) {
+                    drawRoundRect(keySurface, Offset(r3MidLeft + c * (k7W + gapX), r3Y), Size(k7W, rowH), keyCorner)
+                }
+
+                // Row 4: ?123 + wide Spacebar + dark Enter
+                val r4Y = r3Y + rowH + gapY
+                val numW = k10W * 1.8f
+                val enterW = k10W * 1.9f
+                val spaceLeft = padX + numW + gapX * 1.5f
+                val spaceW = (w - padX - enterW - gapX * 1.5f) - spaceLeft
+                drawRoundRect(modSurface, Offset(padX, r4Y), Size(numW, rowH), keyCorner)
+                drawRoundRect(keySurface, Offset(spaceLeft, r4Y), Size(spaceW, rowH), keyCorner)
+                drawRoundRect(ink, Offset(w - padX - enterW, r4Y), Size(enterW, rowH), keyCorner)
+            }
+
+            // Floating Bubble live overlay in the Bubble preview card
+            if (isBubble) {
+                Box(
+                    Modifier.align(Alignment.CenterEnd)
+                        .padding(end = 8.dp, bottom = 30.dp)
+                        .width(pillWidth)
+                        .height(26.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (selected) Color(0xFF2E9E5B) else ink),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (selected && demoPlaying) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            listOf(6.dp, 12.dp, 9.dp, 13.dp, 7.dp).forEach { bh ->
+                                Box(Modifier.width(2.5.dp).height(bh).clip(CircleShape).background(Color.White))
+                            }
+                        }
+                    } else {
+                        Icon(painterResource(R.drawable.hex_mark), null, Modifier.size(13.dp), tint = Color.White)
+                    }
+                }
+            }
+
+            // Active checkmark badge if already enabled on this device
+            if (active) {
+                Box(
+                    Modifier.align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF2E9E5B)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(painterResource(R.drawable.ic_check), null, Modifier.size(11.dp), tint = Color.White)
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
+            Text(
+                if (active) stringResource(R.string.setup_mode_bubble_active) else subtitle,
+                fontSize = 12.sp,
+                color = if (active) Color(0xFF2E9E5B) else muted,
+                maxLines = 1
+            )
         }
     }
 }
@@ -293,7 +569,7 @@ private fun Practice(text: String, change: (String) -> Unit, setup: Setup, choos
     val keyboard = LocalSoftwareKeyboardController.current
     Spacer(Modifier.height(16.dp))
     Heading(stringResource(R.string.setup_try_title))
-    Detail(stringResource(R.string.setup_try_detail))
+    Detail(stringResource(if (setup.bubble && !setup.chosen) R.string.setup_try_bubble_detail else R.string.setup_try_detail))
     Spacer(Modifier.height(20.dp))
     val focus = remember { FocusRequester() }
     OutlinedTextField(value = text, onValueChange = change,
@@ -305,7 +581,7 @@ private fun Practice(text: String, change: (String) -> Unit, setup: Setup, choos
     LaunchedEffect(windowFocused) {
         if (windowFocused) { focus.requestFocus(); keyboard?.show() }
     }
-    if (!setup.chosen) TextButton(onClick = choose) { Text(stringResource(R.string.setup_choose_hex)) }
+    if (!setup.chosen && !setup.bubble) TextButton(onClick = choose) { Text(stringResource(R.string.setup_choose_hex)) }
     // The keyboard and this page share Hex's process: a dictation the keyboard put in since the page opened.
     val before = remember { lastDictation.value }
     val last by lastDictation.collectAsState()

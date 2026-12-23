@@ -14,8 +14,9 @@
     <string name="setup_microphone">Microphone</string>
     <string name="setup_microphone_note">Only while you hold the Hex key</string>
     <string name="setup_microphone_blocked">In Settings: Permissions › Microphone</string>
-    <string name="setup_keyboard">Hex keyboard</string>
+    <string name="setup_keyboard">Hex keyboard or bubble</string>
     <string name="setup_keyboard_chosen">Current keyboard</string>
+    <string name="setup_keyboard_bubble">Floating bubble active</string>
     <string name="setup_keyboard_enabled">Choose Hex in the list</string>
     <string name="setup_keyboard_off">Turn it on in Android’s list, then come back</string>
     <string name="setup_keyboard_warning">Android warns about every keyboard you turn on. Hex keeps what you type on this phone.</string>
@@ -79,7 +80,7 @@
     <string name="home_run_setup">Run setup again</string>
 
     <!-- Settings -->
-    <string name="settings_dictation">Dictation</string>
+    <string name="settings_dictation">Engine</string>
     <string name="settings_keyboard">Keyboard</string>
     <string name="settings_privacy">Privacy</string>
     <string name="settings_style">Style</string>
@@ -489,4 +490,156 @@
     <string name="quick_hint">Speak, then tap Finish dictation</string>
     <string name="quick_copied">Copied. Paste it where you were typing.</string>
     <string name="quick_close">Close</string>
+
+    <!-- Floating bubble -->
+    <string name="bubble_service_label">Hex Floating Bubble</string>
+    <string name="bubble_service_description">Draws a floating Hex dictation bubble over any app and pastes transcribed text into the active text field without changing your keyboard.</string>
+    <string name="bubble_title">Floating bubble</string>
+    <string name="bubble_on_detail">Active over any app. Tap or hold to dictate; your keyboard stays unchanged.</string>
+    <string name="bubble_off_detail">Dictate from any app without switching keyboards. Turn on Hex Floating Bubble in Accessibility.</string>
+    <string name="bubble_on">On</string>
+    <string name="bubble_off">Turn on</string>
+    <string name="bubble_needs_microphone">Allow microphone access in Hex first</string>
+    <string name="bubble_copied_fallback">Copied — tap a text field to paste</string>
+    <string name="setup_use_bubble">Or use floating bubble (keep your keyboard)</string>
+
+    <!-- Local Whisper Large-v3-Turbo model -->
+    <string name="model_small_name">Whisper Small (190 MB)</string>
+    <string name="model_turbo_name">Whisper Large-v3-Turbo (574 MB)</string>
+    <string name="model_turbo_available">Higher accuracy for 8 GB+ RAM phones. Tap Download.</string>
+    <string name="model_turbo_ready_selected">Active on this phone, even offline</string>
+    <string name="model_turbo_ready_unselected">Downloaded. Tap to use for dictation.</string>
+    <string name="model_turbo_loading">Downloading 574 MB · %1$d%%</string>
+    <string name="model_turbo_waiting_wifi">574 MB. Starts by itself on Wi-Fi.</string>
+    <string name="model_turbo_stopped">Download stopped. Tap Try again.</string>
+    <string name="model_turbo_no_connection">No connection. Tap Try again.</string>
+    <string name="model_turbo_no_space">Not enough storage for 574 MB.</string>
+    <string name="model_selected">Active</string>
+    <string name="model_use">Use</string>
+    <string name="model_delete">Delete</string>
+
+    <!-- Desktop Tailscale Bridge & 1-level fallback -->
+    <string name="bridge_title">Desktop Hex server (Tailscale)</string>
+    <string name="bridge_detail">Send audio over Tailscale to your PC’s Hex GPU for near-instant Whisper Large-v3-Turbo.</string>
+    <string name="bridge_url_label">Server URL</string>
+    <string name="bridge_url_hint">http://100.x.y.z:7842</string>
+    <string name="bridge_token_label">Auth token</string>
+    <string name="bridge_token_hint">hex_bridge_…</string>
+    <string name="bridge_test">Test connection</string>
+    <string name="bridge_testing">Testing…</string>
+    <string name="bridge_fallback_title">Backup when PC is offline</string>
+    <string name="bridge_fallback_local">Local model on this phone</string>
+    <string name="bridge_fallback_local_detail">Falls back to your downloaded on-device Whisper model</string>
+    <string name="bridge_fallback_elevenlabs">ElevenLabs Scribe v2</string>
+    <string name="bridge_fallback_elevenlabs_detail">Falls back to ElevenLabs cloud STT (requires API key)</string>
+    <string name="bridge_elevenlabs_key_label">ElevenLabs API key</string>
+    <string name="bridge_elevenlabs_key_hint">sk_…</string>
+
+    <!-- Integrated Onboarding (v2) -->
+    <string name="setup_next">Next</string>
+    <string name="setup_continue">Continue</string>
+    <string name="setup_mode_title">Pick your style.</string>
+    <string name="setup_mode_detail">Tap a preview to see it in action.</string>
+    <string name="setup_mode_bubble_title">Floating Bubble</string>
+    <string name="setup_mode_bubble_badge">Over Gboard / Samsung</string>
+    <string name="setup_mode_bubble_desc">Stays on top of Gboard or Samsung.</string>
+    <string name="setup_mode_bubble_action">Enable Floating Bubble</string>
+    <string name="setup_mode_bubble_active">Active</string>
+    <string name="setup_mode_keyboard_title">Hex Keyboard</string>
+    <string name="setup_mode_keyboard_badge">Built-in mic key</string>
+    <string name="setup_mode_keyboard_desc">Built-in Hex key and swipe typing.</string>
+    <string name="setup_mode_keyboard_enable">Enable Hex Keyboard</string>
+    <string name="setup_mode_keyboard_choose">Choose Hex Keyboard</string>
+    <string name="setup_mode_keyboard_active">Active</string>
+    <string name="setup_try_bubble_detail">Tap or hold the floating bubble, speak, and watch your words appear here.</string>
+
+    <!-- Original Hex Home & Bubble Studio -->
+    <string name="home_status_active">Active</string>
+    <string name="home_status_paused">Paused</string>
+    <string name="home_status_off">Off</string>
+    <string name="home_tile_bubble">Bubble</string>
+    <string name="home_tile_bubble_tap_pause">Tap to pause</string>
+    <string name="home_tile_bubble_tap_resume">Tap to resume</string>
+    <string name="home_tile_bubble_tap_enable">Tap to enable</string>
+    <string name="home_tile_engine">Engine</string>
+    <string name="home_engine_gpu">PC GPU</string>
+    <string name="home_engine_local">On-Device</string>
+    <string name="home_engine_gpu_ready">Tailscale · %1$s</string>
+    <string name="home_engine_gpu_unconfigured">Tap Configure</string>
+    <string name="home_engine_local_ready">Local · %1$s</string>
+    <string name="home_engine_backup_local">Backup: Local</string>
+    <string name="home_engine_backup_elevenlabs">Backup: ElevenLabs</string>
+    <string name="home_engine_configure">Engine</string>
+    <string name="home_playground_idle">Tap to test dictation</string>
+    <string name="home_playground_listening">Listening… tap to stop</string>
+    <string name="home_playground_transcribing">Transcribing…</string>
+    <string name="home_nav_models_server">Engine</string>
+    <string name="bubble_custom_section">Bubble Studio</string>
+    <string name="bubble_custom_size">Size</string>
+    <string name="bubble_custom_opacity">Idle opacity</string>
+    <string name="bubble_custom_auto_shrink">Auto-shrink when idle</string>
+    <string name="bubble_custom_auto_shrink_detail">Folds to edge handle after 6s</string>
+    <string name="bubble_custom_only_fields">Text fields only</string>
+    <string name="bubble_custom_only_fields_detail">Shows only when typing</string>
+    <string name="bubble_custom_auto_paste">Auto-paste into field</string>
+    <string name="bubble_custom_auto_copy">Auto-copy to clipboard</string>
+    <string name="bubble_custom_haptics">Haptic feedback</string>
+
+    <!-- Dedicated PC GPU page & connection guard -->
+    <string name="pc_gpu_title">PC GPU</string>
+    <string name="pc_gpu_subtitle">Transcribe over Tailscale using your PC’s Hex GPU.</string>
+    <string name="pc_gpu_enable">Use PC GPU</string>
+    <string name="pc_gpu_status_connected">Connected · %1$s</string>
+    <string name="pc_gpu_status_checking">Checking connection…</string>
+    <string name="pc_gpu_status_offline">Offline · %1$s</string>
+    <string name="pc_gpu_status_not_configured">Not connected</string>
+    <string name="pc_gpu_tile_connect">PC GPU off · Set up ›</string>
+    <string name="pc_gpu_tile_offline">PC GPU offline · Fix ›</string>
+    <string name="pc_gpu_needs_url">Enter your PC’s Tailscale URL below first.</string>
+    <string name="pc_gpu_backup_title">Backup when PC GPU is offline</string>
+
+    <!-- Device Hardware Advisor & NVIDIA Parakeet v3 -->
+    <string name="advisor_title">Device Hardware Advisor</string>
+    <string name="advisor_tier_flagship">Flagship tier</string>
+    <string name="advisor_tier_standard">Standard tier</string>
+    <string name="advisor_tier_compact">Compact tier</string>
+    <string name="advisor_best_badge">Best for device</string>
+    <string name="advisor_recommended_line">Recommended: %1$s</string>
+    <string name="model_parakeet_v3_name">NVIDIA Parakeet TDT 0.6B v3 (740 MB)</string>
+    <string name="model_parakeet_v3_available">25 EU languages incl. PT, EN, ES · ultra-fast on-device with auto punctuation.</string>
+    <string name="model_parakeet_v3_ready_selected">Active on this phone, even offline</string>
+    <string name="model_parakeet_v3_ready_unselected">Downloaded. Tap to use for dictation.</string>
+    <string name="model_parakeet_v3_loading">Downloading 740 MB · %1$d%%</string>
+    <string name="model_parakeet_v3_waiting_wifi">740 MB. Starts by itself on Wi-Fi.</string>
+    <string name="model_parakeet_v3_stopped">Download stopped. Tap Try again.</string>
+    <string name="model_parakeet_v3_no_connection">No connection. Tap Try again.</string>
+    <string name="model_parakeet_v3_no_space">Not enough storage for 740 MB.</string>
+
+    <!-- Section headers (Hardware Console UI kit) -->
+    <string name="section_hardware_advisor">Hardware Advisor</string>
+    <string name="section_on_device_models">On-Device Models</string>
+    <string name="section_remote_gpu">PC GPU</string>
+    <string name="section_style_cleanup">Style &amp; Cleanup</string>
+    <string name="section_formatting_vocab">Formatting &amp; Vocabulary</string>
+    <string name="engine_formatting_title">Text formatting</string>
+    <string name="engine_formatting_count">%1$d of 4 on</string>
+    <string name="section_connection">Connection</string>
+    <string name="section_bridge_server">Bridge Server</string>
+    <string name="section_offline_backup">Offline Backup</string>
+    <string name="section_layout_size">Layout &amp; Size</string>
+    <string name="section_typing">Typing &amp; Corrections</string>
+    <string name="section_feedback">Feedback</string>
+    <string name="section_test_keyboard">Practice</string>
+    <string name="section_privacy_guarantee">On-Device Guarantee</string>
+    <string name="section_privacy_labs">What Labs Keep</string>
+    <string name="section_privacy_legal">Legal</string>
+    <string name="section_home_voice_models">Voice &amp; Models</string>
+    <string name="section_home_app_keyboard">App &amp; Keyboard</string>
+    <string name="section_home_system">System</string>
+    <string name="home_nav_bubble_studio_note">Size, opacity &amp; behavior</string>
+    <string name="home_nav_engine_note">Models, language &amp; style</string>
+    <string name="home_nav_pc_gpu_note">Transcribe on your PC over Tailscale</string>
+    <string name="home_nav_keyboard_note">Layout, height &amp; typing</string>
+    <string name="home_nav_privacy_note">100% on-device guarantee</string>
+    <string name="home_nav_labs_note">Experimental features</string>
 </resources>

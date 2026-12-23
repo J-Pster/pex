@@ -7,6 +7,31 @@ import android.os.Build
 import java.util.Locale
 
 internal enum class Style { Polished, Casual, Notes, Verbatim }
+
+/** Which local speech model Hex loads when transcribing on device, with desktop-parity language capabilities. */
+internal enum class LocalWhisperModel(
+    val id: String,
+    val supportsLanguageDetection: Boolean,
+    val acceptsLanguageHint: Boolean
+) {
+    Small("small", supportsLanguageDetection = true, acceptsLanguageHint = true),
+    ParakeetV3("parakeet_v3", supportsLanguageDetection = true, acceptsLanguageHint = false),
+    LargeV3Turbo("large_v3_turbo", supportsLanguageDetection = true, acceptsLanguageHint = true);
+
+    companion object {
+        /** The 25 European languages supported by NVIDIA Parakeet TDT 0.6B v3. */
+        val PARAKEET_V3_CODES = setOf(
+            "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it",
+            "lv", "lt", "mt", "pl", "pt", "ro", "ru", "sk", "sl", "es", "sv", "uk"
+        )
+
+        fun matching(id: String?): LocalWhisperModel =
+            entries.firstOrNull { it.id == id } ?: Small
+
+        fun parakeetV3Supports(options: SpeechOptions): Boolean =
+            !options.translate && options.languages.all { it.code in PARAKEET_V3_CODES }
+    }
+}
 /** A keyboard layout's language: its keys, accents and typing model. Dictation languages are
  * [DictationLanguage]; a language can be dictated without a layout of its own, and a layout can have keys
  * without a typing model of its own yet ([hasModel] false): Русский's ЙЦУКЕН, Magyar's QWERTZ, Svenska's
@@ -148,7 +173,17 @@ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguag
                                    val replacements: List<WordReplacement> = emptyList(),
                                    /** Labs › Automatic listens for the language's candidates, [spoken] first: empty unless
                                     * Automatic is chosen with the lab on. One candidate decodes as the lab off does. */
-                                   val candidates: List<DictationLanguage> = emptyList()) {
+                                   val candidates: List<DictationLanguage> = emptyList(),
+                                   /** Which local Whisper model to load (Small Q5_1 or Large-v3-Turbo Q5_0). */
+                                   val localModel: LocalWhisperModel = LocalWhisperModel.Small,
+                                   /** Desktop Tailscale Hex bridge settings and 1-level fallback. */
+                                   val remoteBridgeEnabled: Boolean = false,
+                                   val remoteBridgeUrl: String = "",
+                                   val remoteBridgeToken: String = "",
+                                   val remoteFallback: RemoteFallback = RemoteFallback.Local,
+                                   val elevenLabsApiKey: String = "",
+                                   /** True when the user explicitly pinned a language; false means Auto-detect. */
+                                   val explicitLanguage: Boolean = false) {
     /** The languages the standard model may write in, [spoken] first. */
     val languages get() = candidates.ifEmpty { listOf(spoken) }
     /** These options once the decode chose [heard] among [candidates]: the text is formatted and inserted in it, and it
@@ -286,6 +321,24 @@ internal class SpeechPreferences(private val context: Context) {
     var soundSet: SoundSet
         get() = SoundSet.matching(prefs.getString("soundSet", null))
         set(value) { prefs.edit().putString("soundSet", value.name).apply() }
+    var localModel: LocalWhisperModel
+        get() = LocalWhisperModel.matching(prefs.getString("localModel", null))
+        set(value) { prefs.edit().putString("localModel", value.id).apply() }
+    var remoteBridgeEnabled: Boolean
+        get() = prefs.getBoolean("remoteBridgeEnabled", false)
+        set(value) { prefs.edit().putBoolean("remoteBridgeEnabled", value).apply() }
+    var remoteBridgeUrl: String
+        get() = prefs.getString("remoteBridgeUrl", "").orEmpty()
+        set(value) { prefs.edit().putString("remoteBridgeUrl", value.trim()).apply() }
+    var remoteBridgeToken: String
+        get() = prefs.getString("remoteBridgeToken", "").orEmpty()
+        set(value) { prefs.edit().putString("remoteBridgeToken", value.trim()).apply() }
+    var remoteFallback: RemoteFallback
+        get() = RemoteFallback.matching(prefs.getString("remoteFallback", null))
+        set(value) { prefs.edit().putString("remoteFallback", value.id).apply() }
+    var elevenLabsApiKey: String
+        get() = prefs.getString("elevenLabsApiKey", "").orEmpty()
+        set(value) { prefs.edit().putString("elevenLabsApiKey", value.trim()).apply() }
     fun options(nextEnglish: Boolean?): SpeechOptions {
         val translated = translation && translatable && (nextEnglish ?: true)
         // A translated dictation is English the model wrote: nothing learned applies to it, and it hints nothing.
@@ -296,6 +349,8 @@ internal class SpeechPreferences(private val context: Context) {
         val vocabulary = forcedSpellings(terms, learned, learnFixes, translated)
         return SpeechOptions(style, spoken, clean, translated, lowercase, endWithPeriod, formatLists, spokenPunctuation,
             vocabulary, fastEnglish, learned, learnFixes, recognitionHints(terms, learned, learnFixes, translated),
-            if (customVocabulary) wordReplacements else emptyList(), candidates)
+            if (customVocabulary) wordReplacements else emptyList(), candidates, localModel,
+            remoteBridgeEnabled, remoteBridgeUrl, remoteBridgeToken, remoteFallback, elevenLabsApiKey,
+            explicitLanguage = language != null)
     }
 }

@@ -582,6 +582,7 @@ internal fun lastDictationLines(t: DictationTimes?): String = buildString {
         DictationPlace.QuickSettings -> "  from Quick Settings"
         DictationPlace.SpeechRequest -> "  for another app's speech request"
         DictationPlace.Recognizer -> "  as the phone's speech recognizer"
+        DictationPlace.Bubble -> "  from the floating bubble"
     })
     append(String.format(Locale.ROOT, ", %.1f s recorded, %.1f s kept", t.recordedMs / 1000.0, t.keptMs / 1000.0))
     append("; ").append(ranOn(t.ran))

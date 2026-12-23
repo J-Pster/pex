@@ -49,6 +49,14 @@ internal class ModelStore private constructor(private val name: String, private 
         val small = ModelStore("whisper-small", 190085487L, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
             "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin", "bin",
             wifiFirst = true)
+        /** Whisper large-v3-turbo Q5_0, optional high-accuracy local model for phones with 8 GB+ RAM. */
+        val largeTurbo = ModelStore("whisper-large-v3-turbo", 574041195L, "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin", "bin",
+            wifiFirst = true)
+        /** NVIDIA Parakeet TDT 0.6B v3 (Q8_0 GGUF): fast 25-language European model (incl. PT, EN, ES, FR, DE) via transcribe.cpp. */
+        val parakeetV3 = ModelStore("parakeet-tdt-0.6b-v3", 739508576L, "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7",
+            "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/85ac09ea12fc4b1112fa76810059364bc6adc9de/parakeet-tdt-0.6b-v3-Q8_0.gguf",
+            "gguf", wifiFirst = true)
         /** Labs › Faster English dictation: NVIDIA's Parakeet TDT-CTC 110M, as transcribe.cpp's authors converted it. */
         val english = ModelStore("parakeet-tdt_ctc-110m", 135373280L, "7dd44c74a331d788a4e5f8b16913b3feb29ced22cf5613aad0e0f6cd30516296",
             "https://huggingface.co/handy-computer/parakeet-tdt_ctc-110m-gguf/resolve/1c3f0d5378fdd358905cc410a93ed9e64f52d170/parakeet-tdt_ctc-110m-Q8_0.gguf",
