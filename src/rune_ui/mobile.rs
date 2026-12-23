@@ -72,7 +72,7 @@ impl MobilePane {
     pub(super) fn fixture() -> Self {
         Self {
             address: Some(DetectedAddress {
-                ip: "100.117.77.84".into(),
+                ip: "100.64.0.10".into(),
                 kind: AddressKind::Tailscale,
             }),
             pending: None,
@@ -82,7 +82,7 @@ impl MobilePane {
             last_status: BridgeRuntimeStatus::Stopped,
             pending_pairs: vec![PairRequestView {
                 id: "fixture-req".into(),
-                device_name: "Galaxy S24+".into(),
+                device_name: "Android Phone".into(),
                 code: "482-910".into(),
                 peer_ip: "192.168.1.42".into(),
             }],
