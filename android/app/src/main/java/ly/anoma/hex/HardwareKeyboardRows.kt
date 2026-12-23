@@ -35,8 +35,11 @@ internal fun HardwareShortcutPage(typing: TypingPreferences, revision: Int, done
     Card {
         HardwareShortcut.entries.forEachIndexed { i, it ->
             if (i != 0) Rule()
-            Entry(stringResource(it.label), value = if (it == chosen) "✓" else "",
-                action = { typing.hardwareShortcut = it; done() })
+            ChoiceRow(
+                title = stringResource(it.label),
+                selected = it == chosen,
+                onClick = { typing.hardwareShortcut = it; done() }
+            )
         }
     }
 }

@@ -48,8 +48,12 @@ private val SoundSet.character get() = when (this) {
     Card {
         SoundSet.entries.forEachIndexed { i, it ->
             if (i != 0) Rule()
-            Entry(stringResource(it.label), stringResource(it.character), value = if (it == chosen) "✓" else "",
-                action = { choose(it); DictationSounds.audition(context, it) })
+            ChoiceRow(
+                title = stringResource(it.label),
+                note = stringResource(it.character),
+                selected = it == chosen,
+                onClick = { choose(it); DictationSounds.audition(context, it) }
+            )
         }
     }
 }

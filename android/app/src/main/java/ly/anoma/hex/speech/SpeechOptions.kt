@@ -8,11 +8,15 @@ import java.util.Locale
 
 internal enum class Style { Polished, Casual, Notes, Verbatim }
 
-/** Which local speech model Hex loads when transcribing on device. */
-internal enum class LocalWhisperModel(val id: String) {
-    Small("small"),
-    ParakeetV3("parakeet_v3"),
-    LargeV3Turbo("large_v3_turbo");
+/** Which local speech model Hex loads when transcribing on device, with desktop-parity language capabilities. */
+internal enum class LocalWhisperModel(
+    val id: String,
+    val supportsLanguageDetection: Boolean,
+    val acceptsLanguageHint: Boolean
+) {
+    Small("small", supportsLanguageDetection = true, acceptsLanguageHint = true),
+    ParakeetV3("parakeet_v3", supportsLanguageDetection = true, acceptsLanguageHint = false),
+    LargeV3Turbo("large_v3_turbo", supportsLanguageDetection = true, acceptsLanguageHint = true);
 
     companion object {
         /** The 25 European languages supported by NVIDIA Parakeet TDT 0.6B v3. */
@@ -177,7 +181,9 @@ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguag
                                    val remoteBridgeUrl: String = "",
                                    val remoteBridgeToken: String = "",
                                    val remoteFallback: RemoteFallback = RemoteFallback.Local,
-                                   val elevenLabsApiKey: String = "") {
+                                   val elevenLabsApiKey: String = "",
+                                   /** True when the user explicitly pinned a language; false means Auto-detect. */
+                                   val explicitLanguage: Boolean = false) {
     /** The languages the standard model may write in, [spoken] first. */
     val languages get() = candidates.ifEmpty { listOf(spoken) }
     /** These options once the decode chose [heard] among [candidates]: the text is formatted and inserted in it, and it
@@ -344,6 +350,7 @@ internal class SpeechPreferences(private val context: Context) {
         return SpeechOptions(style, spoken, clean, translated, lowercase, endWithPeriod, formatLists, spokenPunctuation,
             vocabulary, fastEnglish, learned, learnFixes, recognitionHints(terms, learned, learnFixes, translated),
             if (customVocabulary) wordReplacements else emptyList(), candidates, localModel,
-            remoteBridgeEnabled, remoteBridgeUrl, remoteBridgeToken, remoteFallback, elevenLabsApiKey)
+            remoteBridgeEnabled, remoteBridgeUrl, remoteBridgeToken, remoteFallback, elevenLabsApiKey,
+            explicitLanguage = language != null)
     }
 }

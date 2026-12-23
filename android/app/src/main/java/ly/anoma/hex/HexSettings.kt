@@ -188,6 +188,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     val bubbleHaptics = remember(revision) { bubblePrefs.haptics }
     val bubblePaused = remember(revision) { bubblePrefs.paused }
     var bubbleCustomizeExpanded by rememberSaveable { mutableStateOf(false) }
+    var formattingExpanded by rememberSaveable { mutableStateOf(false) }
     val automatic = remember(revision, LocalConfiguration.current) { speech.spoken }
     // What Automatic dictates in: one language, or with Labs › Automatic listens for the language those it chooses among.
     val automaticChoices = remember(revision, LocalConfiguration.current) { speech.automaticCandidates }
@@ -377,7 +378,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                 .padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (page == Page.Home) {
-                    val langBadge = (selectedLanguage?.code ?: automatic.code).uppercase(Locale.ROOT)
+                    val parakeetLive = !remoteBridgeEnabled && localModel == LocalWhisperModel.ParakeetV3 && parakeetV3 == ModelStore.State.Ready
+                    val langBadge = when {
+                        parakeetLive || selectedLanguage == null -> "AUTO"
+                        else -> selectedLanguage.code.uppercase(Locale.ROOT)
+                    }
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -409,7 +414,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 Modifier.heightIn(min = 36.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(colorResource(R.color.ink))
-                                    .clickable(role = Role.Button) { languageParent = Page.Home; open(Page.Language) }
+                                    .clickable(role = Role.Button) { open(Page.Dictation) }
                                     .padding(horizontal = 11.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -418,18 +423,28 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                         }
                     }
                 } else {
-                    Row(Modifier.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(44.dp).clickable(role = Role.Button) { open(parentPage) },
-                            contentAlignment = Alignment.CenterStart) {
-                            Image(painterResource(R.drawable.ic_back), stringResource(R.string.back), Modifier.size(24.dp),
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            Modifier.size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colorResource(R.color.sheet))
+                                .border(1.dp, colorResource(R.color.rule).copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                                .clickable(role = Role.Button) { open(parentPage) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(painterResource(R.drawable.ic_back), stringResource(R.string.back), Modifier.size(20.dp),
                                 colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
                         }
                         Label(when {
                             page == Page.Licence -> licence
                             page == Page.Feedback && Feedback.phase is Feedback.Phase.Sent -> stringResource(R.string.feedback_thanks_title)
                             else -> stringResource(page.title)
-                        }, size = 26, weight = FontWeight.SemiBold,
-                            lines = 2, mod = Modifier.semantics { heading() })
+                        }, size = 24, weight = FontWeight.SemiBold,
+                            lines = 2, mod = Modifier.weight(1f).semantics { heading() })
                     }
                 }
                 when (page) {
@@ -779,228 +794,301 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                         Updates.SettingsCard()
                     }
                     Page.Dictation -> {
-                        Card {
-                            Entry(stringResource(R.string.settings_style), value = stringResource(style.label), action = { open(Page.Styles) })
-                            Rule(); Toggle(stringResource(R.string.dictation_lowercase), stringResource(R.string.dictation_lowercase_detail),
-                                lowercase) { speech.lowercase = it }
-                            Rule(); Toggle(stringResource(R.string.dictation_format_lists), stringResource(R.string.dictation_format_lists_detail),
-                                formatLists) { speech.formatLists = it }
-                            Rule(); Toggle(stringResource(R.string.dictation_spoken_punctuation), stringResource(R.string.dictation_spoken_punctuation_detail),
-                                spokenPunctuation) { speech.spokenPunctuation = it }
-                            Rule(); Toggle(stringResource(R.string.dictation_end_with_period), stringResource(R.string.dictation_end_with_period_detail),
-                                endWithPeriod) { speech.endWithPeriod = it }
-                            Rule(); Entry(stringResource(R.string.settings_dictation_language),
-                                if (selectedLanguage == null) languageList else null,
-                                selectedLanguage?.label ?: stringResource(R.string.settings_automatic), { languageParent = Page.Dictation; open(Page.Language) })
+                        // 1. Hardware Advisor
+                        val tierLabel = stringResource(when (deviceProfile.tier) {
+                            DeviceTier.Flagship -> R.string.advisor_tier_flagship
+                            DeviceTier.Standard -> R.string.advisor_tier_standard
+                            DeviceTier.Compact -> R.string.advisor_tier_compact
+                        })
+                        val simdTags = listOfNotNull(
+                            if (deviceProfile.hasI8mm) "i8mm" else null,
+                            if (deviceProfile.hasDotProd) "DotProd" else null
+                        ).joinToString(" · ")
+                        val specsLine = buildString {
+                            append(deviceProfile.ramGbLabel)
+                            append(" · ${deviceProfile.totalCores} cores (${deviceProfile.bigCores} perf)")
+                            if (simdTags.isNotEmpty()) append(" · $simdTags")
                         }
-                        Card {
-                            // Whisper translates only into English, and Hex offers it only for Spanish: say which pair, and when
-                            // the Dictation language means the switch does nothing.
-                            Toggle(stringResource(R.string.settings_translate), stringResource(when {
-                                !translatable -> R.string.settings_translate_needs_spanish
-                                listening -> R.string.settings_translate_heard
-                                else -> R.string.settings_translate_detail
-                            }), translate, noteLines = 3) { speech.translation = it }
-                            Rule(); Toggle(stringResource(R.string.settings_clean),
-                                stringResource(if (cleanAvailable) R.string.settings_clean_detail else R.string.settings_clean_unavailable),
-                                clean && cleanAvailable, enabled = cleanAvailable) { speech.clean = it }
-                            Rule(); Toggle(stringResource(R.string.dictation_vocabulary), stringResource(R.string.dictation_vocabulary_detail),
-                                customVocabulary) { speech.customVocabulary = it }
-                            if (customVocabulary) {
-                                val ink = colorResource(R.color.ink)
-                                BasicTextField(value = vocabularyDraft, onValueChange = {
-                                    vocabularyDraft = it; speech.vocabularyTerms = it.split('\n'); words.edited()
-                                }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 14.dp),
-                                    textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 16.sp),
-                                    cursorBrush = SolidColor(ink), decorationBox = { field ->
-                                        Box { if (vocabularyDraft.isEmpty()) Label(stringResource(R.string.dictation_vocabulary_hint), muted = true); field() }
-                                    })
-                            }
-                            WordsRows(speech, words, revision, customVocabulary, { open(Page.Replacements) }, { open(Page.WordsFile) })
+                        val recName = when (deviceProfile.recommendedModel) {
+                            LocalWhisperModel.ParakeetV3 -> "NVIDIA Parakeet TDT 0.6B v3"
+                            LocalWhisperModel.LargeV3Turbo -> "Whisper Large-v3-Turbo"
+                            LocalWhisperModel.Small -> "Whisper Small"
                         }
-                        // Device Hardware Advisor Card (auto-detects RAM, perf cores, i8mm/DotProd)
-                        Card {
-                            val tierLabel = stringResource(when (deviceProfile.tier) {
-                                DeviceTier.Flagship -> R.string.advisor_tier_flagship
-                                DeviceTier.Standard -> R.string.advisor_tier_standard
-                                DeviceTier.Compact -> R.string.advisor_tier_compact
-                            })
-                            val simdTags = listOfNotNull(
-                                if (deviceProfile.hasI8mm) "i8mm" else null,
-                                if (deviceProfile.hasDotProd) "DotProd" else null
-                            ).joinToString(" · ")
-                            val specsLine = buildString {
-                                append(deviceProfile.ramGbLabel)
-                                append(" · ${deviceProfile.totalCores} cores (${deviceProfile.bigCores} perf)")
-                                if (simdTags.isNotEmpty()) append(" · $simdTags")
-                            }
-                            val recName = when (deviceProfile.recommendedModel) {
-                                LocalWhisperModel.ParakeetV3 -> "NVIDIA Parakeet TDT 0.6B v3"
-                                LocalWhisperModel.LargeV3Turbo -> "Whisper Large-v3-Turbo"
-                                LocalWhisperModel.Small -> "Whisper Small"
-                            }
-                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Label(stringResource(R.string.advisor_title), weight = FontWeight.SemiBold)
-                                    Box(
-                                        Modifier.clip(RoundedCornerShape(8.dp))
-                                            .background(colorResource(R.color.page))
-                                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                                    ) {
-                                        Label(tierLabel, size = 11, weight = FontWeight.Medium, muted = true)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_hardware_advisor))
+                            Card {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Label(stringResource(R.string.advisor_recommended_line, recName), size = 14, weight = FontWeight.SemiBold, lines = 2, mod = Modifier.weight(1f))
+                                        Spacer(Modifier.width(8.dp))
+                                        StatusBadge(tierLabel, BadgeTone.Neutral)
                                     }
+                                    BasicText(
+                                        specsLine,
+                                        style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colorResource(R.color.quiet))
+                                    )
                                 }
-                                BasicText(
-                                    specsLine,
-                                    style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colorResource(R.color.quiet))
-                                )
-                                Label(stringResource(R.string.advisor_recommended_line, recName), size = 13, weight = FontWeight.Medium)
                             }
                         }
 
-                        // On-Device Local Models Card (Parakeet v3, Whisper Small, Whisper Large-v3-Turbo)
-                        Card {
-                            val parakeetSelected = localModel == LocalWhisperModel.ParakeetV3 && parakeetV3 == ModelStore.State.Ready
-                            val parakeetDetail = when (parakeetV3) {
-                                ModelStore.State.Ready -> stringResource(
-                                    if (parakeetSelected) R.string.model_parakeet_v3_ready_selected else R.string.model_parakeet_v3_ready_unselected
-                                )
-                                ModelStore.State.Available -> stringResource(R.string.model_parakeet_v3_available)
-                                ModelStore.State.WaitingForWifi -> stringResource(R.string.model_parakeet_v3_waiting_wifi)
-                                is ModelStore.State.Loading -> stringResource(R.string.model_parakeet_v3_loading, parakeetV3.percent)
-                                is ModelStore.State.Retry -> stringResource(when (parakeetV3.problem) {
-                                    ModelStore.Problem.Connection -> R.string.model_parakeet_v3_no_connection
-                                    ModelStore.Problem.Space -> R.string.model_parakeet_v3_no_space
-                                    ModelStore.Problem.Server -> R.string.model_parakeet_v3_stopped
-                                })
-                            }
-                            val parakeetAction = modelAction(parakeetV3)
-                            val parakeetTitle = buildString {
-                                append(stringResource(R.string.model_parakeet_v3_name))
-                                if (deviceProfile.recommendedModel == LocalWhisperModel.ParakeetV3) append(" · Best")
-                            }
-                            Entry(
-                                parakeetTitle,
-                                parakeetDetail,
-                                when {
-                                    parakeetAction != null -> stringResource(parakeetAction)
-                                    parakeetV3 is ModelStore.State.Loading -> ""
-                                    parakeetSelected -> stringResource(R.string.model_selected)
-                                    else -> stringResource(R.string.model_use)
-                                },
-                                action = when {
-                                    parakeetV3 == ModelStore.State.WaitingForWifi -> ({ ModelStore.parakeetV3.useMobileData(context) })
-                                    parakeetAction != null -> ({ ModelStore.parakeetV3.download(context) })
-                                    parakeetV3 == ModelStore.State.Ready && !parakeetSelected -> ({ speech.localModel = LocalWhisperModel.ParakeetV3 })
-                                    else -> null
-                                },
-                                titleLines = 2,
-                                noteLines = 3
-                            )
-                            if (parakeetV3 == ModelStore.State.Ready) {
-                                Rule()
-                                Entry(stringResource(R.string.model_delete), value = "", action = {
-                                    if (speech.localModel == LocalWhisperModel.ParakeetV3) speech.localModel = LocalWhisperModel.Small
-                                    ModelStore.parakeetV3.delete(context)
-                                })
-                            }
-                            Rule()
-                            val smallAction = modelAction(model)
-                            val smallSelected = model == ModelStore.State.Ready &&
-                                (localModel == LocalWhisperModel.Small ||
-                                    (localModel == LocalWhisperModel.LargeV3Turbo && largeTurbo != ModelStore.State.Ready) ||
-                                    (localModel == LocalWhisperModel.ParakeetV3 && parakeetV3 != ModelStore.State.Ready))
-                            val smallTitle = buildString {
-                                append(stringResource(R.string.model_small_name))
-                                if (deviceProfile.recommendedModel == LocalWhisperModel.Small) append(" · Best")
-                            }
-                            Entry(
-                                smallTitle,
-                                modelStatus(model),
-                                when {
-                                    smallAction != null -> stringResource(smallAction)
-                                    model is ModelStore.State.Loading -> ""
-                                    smallSelected -> stringResource(R.string.model_selected)
-                                    model == ModelStore.State.Ready -> stringResource(R.string.model_use)
-                                    else -> ""
-                                },
-                                action = when {
-                                    smallAction != null -> download
-                                    model == ModelStore.State.Ready && !smallSelected -> ({ speech.localModel = LocalWhisperModel.Small })
-                                    else -> null
+                        // 2. On-Device Models (with dynamic per-model inline language detection / selector)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_on_device_models))
+                            Card {
+                                val parakeetSelected = localModel == LocalWhisperModel.ParakeetV3 && parakeetV3 == ModelStore.State.Ready
+                                val parakeetDetail = when (parakeetV3) {
+                                    ModelStore.State.Ready -> stringResource(
+                                        if (parakeetSelected) R.string.model_parakeet_v3_ready_selected else R.string.model_parakeet_v3_ready_unselected
+                                    )
+                                    ModelStore.State.Available -> stringResource(R.string.model_parakeet_v3_available)
+                                    ModelStore.State.WaitingForWifi -> stringResource(R.string.model_parakeet_v3_waiting_wifi)
+                                    is ModelStore.State.Loading -> stringResource(R.string.model_parakeet_v3_loading, parakeetV3.percent)
+                                    is ModelStore.State.Retry -> stringResource(when (parakeetV3.problem) {
+                                        ModelStore.Problem.Connection -> R.string.model_parakeet_v3_no_connection
+                                        ModelStore.Problem.Space -> R.string.model_parakeet_v3_no_space
+                                        ModelStore.Problem.Server -> R.string.model_parakeet_v3_stopped
+                                    })
                                 }
-                            )
-                            Rule()
-                            val turboSelected = localModel == LocalWhisperModel.LargeV3Turbo && largeTurbo == ModelStore.State.Ready
-                            val turboDetail = when (largeTurbo) {
-                                ModelStore.State.Ready -> stringResource(
-                                    if (turboSelected) R.string.model_turbo_ready_selected else R.string.model_turbo_ready_unselected
+                                val parakeetAction = modelAction(parakeetV3)
+                                ModelCardRow(
+                                    name = "NVIDIA Parakeet TDT 0.6B v3",
+                                    meta = "740 MB · Q8_0 · Ultra-fast",
+                                    detail = parakeetDetail,
+                                    recommended = deviceProfile.recommendedModel == LocalWhisperModel.ParakeetV3,
+                                    active = parakeetSelected,
+                                    loadingPercent = (parakeetV3 as? ModelStore.State.Loading)?.percent,
+                                    actionLabel = when {
+                                        parakeetAction != null -> stringResource(parakeetAction)
+                                        parakeetV3 == ModelStore.State.Ready && !parakeetSelected -> stringResource(R.string.model_use)
+                                        else -> null
+                                    },
+                                    actionPrimary = parakeetV3 != ModelStore.State.WaitingForWifi,
+                                    onAction = when {
+                                        parakeetV3 == ModelStore.State.WaitingForWifi -> ({ ModelStore.parakeetV3.useMobileData(context) })
+                                        parakeetAction != null -> ({ ModelStore.parakeetV3.download(context) })
+                                        parakeetV3 == ModelStore.State.Ready && !parakeetSelected -> ({ speech.localModel = LocalWhisperModel.ParakeetV3 })
+                                        else -> null
+                                    },
+                                    onDelete = if (parakeetV3 == ModelStore.State.Ready) ({
+                                        if (speech.localModel == LocalWhisperModel.ParakeetV3) speech.localModel = LocalWhisperModel.Small
+                                        ModelStore.parakeetV3.delete(context)
+                                    }) else null,
+                                    footer = if (parakeetSelected) ({
+                                        ModelAutoLanguageStrip("Auto-detect · 25 EU languages")
+                                    }) else null
                                 )
-                                ModelStore.State.Available -> stringResource(R.string.model_turbo_available)
-                                ModelStore.State.WaitingForWifi -> stringResource(R.string.model_turbo_waiting_wifi)
-                                is ModelStore.State.Loading -> stringResource(R.string.model_turbo_loading, largeTurbo.percent)
-                                is ModelStore.State.Retry -> stringResource(when (largeTurbo.problem) {
-                                    ModelStore.Problem.Connection -> R.string.model_turbo_no_connection
-                                    ModelStore.Problem.Space -> R.string.model_turbo_no_space
-                                    ModelStore.Problem.Server -> R.string.model_turbo_stopped
-                                })
-                            }
-                            val turboAction = modelAction(largeTurbo)
-                            Entry(
-                                stringResource(R.string.model_turbo_name),
-                                turboDetail,
-                                when {
-                                    turboAction != null -> stringResource(turboAction)
-                                    largeTurbo is ModelStore.State.Loading -> ""
-                                    turboSelected -> stringResource(R.string.model_selected)
-                                    else -> stringResource(R.string.model_use)
-                                },
-                                action = when {
-                                    largeTurbo == ModelStore.State.WaitingForWifi -> ({ ModelStore.largeTurbo.useMobileData(context) })
-                                    turboAction != null -> ({ ModelStore.largeTurbo.download(context) })
-                                    largeTurbo == ModelStore.State.Ready && !turboSelected -> ({ speech.localModel = LocalWhisperModel.LargeV3Turbo })
-                                    else -> null
-                                },
-                                noteLines = 3
-                            )
-                            if (largeTurbo == ModelStore.State.Ready) {
+
                                 Rule()
-                                Entry(stringResource(R.string.model_delete), value = "", action = {
-                                    if (speech.localModel == LocalWhisperModel.LargeV3Turbo) speech.localModel = LocalWhisperModel.Small
-                                    ModelStore.largeTurbo.delete(context)
-                                })
+
+                                val smallAction = modelAction(model)
+                                val smallSelected = model == ModelStore.State.Ready &&
+                                    (localModel == LocalWhisperModel.Small ||
+                                        (localModel == LocalWhisperModel.LargeV3Turbo && largeTurbo != ModelStore.State.Ready) ||
+                                        (localModel == LocalWhisperModel.ParakeetV3 && parakeetV3 != ModelStore.State.Ready))
+                                ModelCardRow(
+                                    name = "Whisper Small",
+                                    meta = "190 MB · Multilingual · Compact",
+                                    detail = modelStatus(model),
+                                    recommended = deviceProfile.recommendedModel == LocalWhisperModel.Small,
+                                    active = smallSelected,
+                                    loadingPercent = (model as? ModelStore.State.Loading)?.percent,
+                                    actionLabel = when {
+                                        smallAction != null -> stringResource(smallAction)
+                                        model == ModelStore.State.Ready && !smallSelected -> stringResource(R.string.model_use)
+                                        else -> null
+                                    },
+                                    onAction = when {
+                                        smallAction != null -> download
+                                        model == ModelStore.State.Ready && !smallSelected -> ({ speech.localModel = LocalWhisperModel.Small })
+                                        else -> null
+                                    },
+                                    footer = if (smallSelected) ({
+                                        InlineLanguagePicker(
+                                            selected = selectedLanguage,
+                                            onSelect = { speech.language = it }
+                                        )
+                                    }) else null
+                                )
+
+                                Rule()
+
+                                val turboSelected = localModel == LocalWhisperModel.LargeV3Turbo && largeTurbo == ModelStore.State.Ready
+                                val turboDetail = when (largeTurbo) {
+                                    ModelStore.State.Ready -> stringResource(
+                                        if (turboSelected) R.string.model_turbo_ready_selected else R.string.model_turbo_ready_unselected
+                                    )
+                                    ModelStore.State.Available -> stringResource(R.string.model_turbo_available)
+                                    ModelStore.State.WaitingForWifi -> stringResource(R.string.model_turbo_waiting_wifi)
+                                    is ModelStore.State.Loading -> stringResource(R.string.model_turbo_loading, largeTurbo.percent)
+                                    is ModelStore.State.Retry -> stringResource(when (largeTurbo.problem) {
+                                        ModelStore.Problem.Connection -> R.string.model_turbo_no_connection
+                                        ModelStore.Problem.Space -> R.string.model_turbo_no_space
+                                        ModelStore.Problem.Server -> R.string.model_turbo_stopped
+                                    })
+                                }
+                                val turboAction = modelAction(largeTurbo)
+                                ModelCardRow(
+                                    name = "Whisper Large-v3-Turbo",
+                                    meta = "574 MB · Multilingual · Q5_0",
+                                    detail = turboDetail,
+                                    recommended = deviceProfile.recommendedModel == LocalWhisperModel.LargeV3Turbo,
+                                    active = turboSelected,
+                                    loadingPercent = (largeTurbo as? ModelStore.State.Loading)?.percent,
+                                    actionLabel = when {
+                                        turboAction != null -> stringResource(turboAction)
+                                        largeTurbo == ModelStore.State.Ready && !turboSelected -> stringResource(R.string.model_use)
+                                        else -> null
+                                    },
+                                    actionPrimary = largeTurbo != ModelStore.State.WaitingForWifi,
+                                    onAction = when {
+                                        largeTurbo == ModelStore.State.WaitingForWifi -> ({ ModelStore.largeTurbo.useMobileData(context) })
+                                        turboAction != null -> ({ ModelStore.largeTurbo.download(context) })
+                                        largeTurbo == ModelStore.State.Ready && !turboSelected -> ({ speech.localModel = LocalWhisperModel.LargeV3Turbo })
+                                        else -> null
+                                    },
+                                    onDelete = if (largeTurbo == ModelStore.State.Ready) ({
+                                        if (speech.localModel == LocalWhisperModel.LargeV3Turbo) speech.localModel = LocalWhisperModel.Small
+                                        ModelStore.largeTurbo.delete(context)
+                                    }) else null,
+                                    footer = if (turboSelected) ({
+                                        InlineLanguagePicker(
+                                            selected = selectedLanguage,
+                                            onSelect = { speech.language = it }
+                                        )
+                                    }) else null
+                                )
+
+                                val size = ModelStore.english.megabytes
+                                val line = if (!fastEnglish || listening) null else if (chosenForPhone) when (english) {
+                                    ModelStore.State.Ready -> stringResource(R.string.fast_english_chosen)
+                                    ModelStore.State.WaitingForWifi -> stringResource(R.string.fast_english_chosen_waiting, size)
+                                    is ModelStore.State.Loading -> stringResource(R.string.fast_english_chosen_loading, size, english.percent)
+                                    is ModelStore.State.Retry -> stringResource(R.string.fast_english_chosen_problem, stringResource(fastEnglishProblem(english.problem)))
+                                    ModelStore.State.Available -> null
+                                } else if (english == ModelStore.State.Ready) stringResource(R.string.fast_english_in_use) else null
+                                if (line != null) { Rule(); Entry(line, action = { open(Page.Labs) }, titleLines = 3) }
                             }
-                            val size = ModelStore.english.megabytes
-                            val line = if (!fastEnglish || listening) null else if (chosenForPhone) when (english) {
-                                ModelStore.State.Ready -> stringResource(R.string.fast_english_chosen)
-                                ModelStore.State.WaitingForWifi -> stringResource(R.string.fast_english_chosen_waiting, size)
-                                is ModelStore.State.Loading -> stringResource(R.string.fast_english_chosen_loading, size, english.percent)
-                                is ModelStore.State.Retry -> stringResource(R.string.fast_english_chosen_problem, stringResource(fastEnglishProblem(english.problem)))
-                                ModelStore.State.Available -> null
-                            } else if (english == ModelStore.State.Ready) stringResource(R.string.fast_english_in_use) else null
-                            if (line != null) { Rule(); Entry(line, action = { open(Page.Labs) }, titleLines = 3) }
                         }
-                        Card {
-                            val pcStatusNote = when (val h = pcGpuHealth) {
-                                is BridgeHealth.Ok -> stringResource(R.string.pc_gpu_status_connected, h.detail)
-                                is BridgeHealth.Failed -> stringResource(R.string.pc_gpu_status_offline, h.reason)
-                                null -> stringResource(R.string.pc_gpu_subtitle)
+
+                        // 3. Remote PC GPU
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_remote_gpu))
+                            Card {
+                                val pcStatusNote = when (val h = pcGpuHealth) {
+                                    is BridgeHealth.Ok -> stringResource(R.string.pc_gpu_status_connected, h.detail)
+                                    is BridgeHealth.Failed -> stringResource(R.string.pc_gpu_status_offline, h.reason)
+                                    null -> stringResource(R.string.pc_gpu_subtitle)
+                                }
+                                val ledColor = when {
+                                    pcGpuHealth is BridgeHealth.Ok -> HexLedGreen
+                                    pcGpuHealth is BridgeHealth.Failed -> HexLedRed
+                                    else -> colorResource(R.color.quiet)
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clickable(role = Role.Button) { pcGpuParent = Page.Dictation; open(Page.PcGpu) }
+                                        .heightIn(min = 56.dp)
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(Modifier.size(10.dp).clip(CircleShape).background(ledColor))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Label(stringResource(R.string.pc_gpu_title), weight = FontWeight.Medium)
+                                        Label(pcStatusNote, size = 13, muted = true, lines = 2)
+                                    }
+                                    if (remoteBridgeEnabled && pcGpuHealth is BridgeHealth.Ok) {
+                                        StatusBadge("On", BadgeTone.Success)
+                                    }
+                                    Label("›", muted = true, size = 22)
+                                }
                             }
-                            Entry(
-                                stringResource(R.string.pc_gpu_title),
-                                pcStatusNote,
-                                if (remoteBridgeEnabled && pcGpuHealth is BridgeHealth.Ok) "On ›" else "›",
-                                action = { pcGpuParent = Page.Dictation; open(Page.PcGpu) }
-                            )
+                        }
+
+                        // 4. Style & Cleanup
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_style_cleanup))
+                            Card {
+                                Entry(
+                                    stringResource(R.string.settings_style),
+                                    value = stringResource(style.label),
+                                    action = { open(Page.Styles) }
+                                )
+                                Rule()
+                                Toggle(stringResource(R.string.settings_translate), stringResource(when {
+                                    !translatable -> R.string.settings_translate_needs_spanish
+                                    listening -> R.string.settings_translate_heard
+                                    else -> R.string.settings_translate_detail
+                                }), translate, noteLines = 3) { speech.translation = it }
+                                Rule()
+                                Toggle(stringResource(R.string.settings_clean),
+                                    stringResource(if (cleanAvailable) R.string.settings_clean_detail else R.string.settings_clean_unavailable),
+                                    clean && cleanAvailable, enabled = cleanAvailable) { speech.clean = it }
+                            }
+                        }
+
+                        // 5. Formatting & Vocabulary
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_formatting_vocab))
+                            Card {
+                                val fmtCount = listOf(lowercase, formatLists, spokenPunctuation, endWithPeriod).count { it }
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clickable(role = Role.Button) { formattingExpanded = !formattingExpanded }
+                                        .heightIn(min = 52.dp)
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Label(stringResource(R.string.engine_formatting_title), weight = FontWeight.Medium)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        BasicText(
+                                            stringResource(R.string.engine_formatting_count, fmtCount),
+                                            style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colorResource(R.color.quiet))
+                                        )
+                                        Label(if (formattingExpanded) "−" else "+", size = 18, muted = true)
+                                    }
+                                }
+                                AnimatedVisibility(
+                                    visible = formattingExpanded,
+                                    enter = expandVertically(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) + fadeIn(),
+                                    exit = shrinkVertically(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) + fadeOut()
+                                ) {
+                                    Column {
+                                        Rule(); Toggle(stringResource(R.string.dictation_lowercase), stringResource(R.string.dictation_lowercase_detail),
+                                            lowercase) { speech.lowercase = it }
+                                        Rule(); Toggle(stringResource(R.string.dictation_format_lists), stringResource(R.string.dictation_format_lists_detail),
+                                            formatLists) { speech.formatLists = it }
+                                        Rule(); Toggle(stringResource(R.string.dictation_spoken_punctuation), stringResource(R.string.dictation_spoken_punctuation_detail),
+                                            spokenPunctuation) { speech.spokenPunctuation = it }
+                                        Rule(); Toggle(stringResource(R.string.dictation_end_with_period), stringResource(R.string.dictation_end_with_period_detail),
+                                            endWithPeriod) { speech.endWithPeriod = it }
+                                    }
+                                }
+                                Rule()
+                                Toggle(stringResource(R.string.dictation_vocabulary), stringResource(R.string.dictation_vocabulary_detail),
+                                    customVocabulary) { speech.customVocabulary = it }
+                                if (customVocabulary) {
+                                    Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
+                                        HexMultilineField(
+                                            value = vocabularyDraft,
+                                            placeholder = stringResource(R.string.dictation_vocabulary_hint),
+                                            onValueChange = {
+                                                vocabularyDraft = it; speech.vocabularyTerms = it.split('\n'); words.edited()
+                                            }
+                                        )
+                                    }
+                                }
+                                WordsRows(speech, words, revision, customVocabulary, { open(Page.Replacements) }, { open(Page.WordsFile) })
+                            }
                         }
                     }
                     Page.PcGpu -> {
-                        val ink = colorResource(R.color.ink)
                         val statusDot = when {
-                            pcGpuHealth is BridgeHealth.Ok -> Color(0xFF2E9E5B)
-                            pcGpuChecking -> Color(0xFFD99B26)
-                            pcGpuHealth is BridgeHealth.Failed -> Color(0xFFD94B4B)
+                            pcGpuHealth is BridgeHealth.Ok -> HexLedGreen
+                            pcGpuChecking -> HexLedAmber
+                            pcGpuHealth is BridgeHealth.Failed -> HexLedRed
                             else -> colorResource(R.color.quiet)
                         }
                         val statusLabel = when {
@@ -1009,146 +1097,200 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             pcGpuHealth is BridgeHealth.Failed -> stringResource(R.string.pc_gpu_status_offline, (pcGpuHealth as BridgeHealth.Failed).reason)
                             else -> stringResource(R.string.pc_gpu_status_not_configured)
                         }
-                        Card {
-                            Row(
-                                Modifier.fillMaxWidth().padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(Modifier.size(10.dp).clip(CircleShape).background(statusDot))
-                                Column(Modifier.weight(1f)) {
-                                    Label(statusLabel, weight = FontWeight.Medium, lines = 2)
-                                    Label(stringResource(R.string.pc_gpu_subtitle), size = 13, muted = true, lines = 2)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_connection))
+                            Card {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(Modifier.size(10.dp).clip(CircleShape).background(statusDot))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Label(statusLabel, weight = FontWeight.SemiBold, lines = 2)
+                                        Label(stringResource(R.string.pc_gpu_subtitle), size = 13, muted = true, lines = 2)
+                                    }
                                 }
-                            }
-                            Rule()
-                            Toggle(
-                                stringResource(R.string.pc_gpu_enable),
-                                if (pcGpuUrlError) stringResource(R.string.pc_gpu_needs_url) else null,
-                                remoteBridgeEnabled,
-                                noteLines = 2
-                            ) { on ->
-                                if (on && bridgeUrlDraft.isBlank()) {
-                                    pcGpuUrlError = true
-                                } else {
-                                    pcGpuUrlError = false
-                                    speech.remoteBridgeEnabled = on
-                                    if (on) probePcGpu(bridgeUrlDraft, bridgeTokenDraft)
-                                }
-                            }
-                        }
-
-                        Card {
-                            Column(Modifier.fillMaxWidth().padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                HexFormField(
-                                    label = stringResource(R.string.bridge_url_label),
-                                    value = bridgeUrlDraft,
-                                    placeholder = stringResource(R.string.bridge_url_hint),
-                                    onValueChange = { bridgeUrlDraft = it; speech.remoteBridgeUrl = it; pcGpuUrlError = false }
-                                )
-                                HexFormField(
-                                    label = stringResource(R.string.bridge_token_label),
-                                    value = bridgeTokenDraft,
-                                    placeholder = stringResource(R.string.bridge_token_hint),
-                                    onValueChange = { bridgeTokenDraft = it; speech.remoteBridgeToken = it }
-                                )
-                            }
-                            Rule()
-                            Entry(
-                                stringResource(if (pcGpuChecking) R.string.bridge_testing else R.string.bridge_test),
-                                value = if (pcGpuChecking) "" else "›",
-                                action = if (pcGpuChecking) null else ({ probePcGpu(bridgeUrlDraft, bridgeTokenDraft) })
-                            )
-                        }
-
-                        Card {
-                            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
-                                Label(stringResource(R.string.pc_gpu_backup_title), size = 13, muted = true, weight = FontWeight.Medium)
-                            }
-                            Entry(
-                                stringResource(R.string.bridge_fallback_local),
-                                stringResource(R.string.bridge_fallback_local_detail),
-                                value = if (remoteFallback == RemoteFallback.Local) "✓" else "",
-                                action = { speech.remoteFallback = RemoteFallback.Local }
-                            )
-                            Rule()
-                            Entry(
-                                stringResource(R.string.bridge_fallback_elevenlabs),
-                                stringResource(R.string.bridge_fallback_elevenlabs_detail),
-                                value = if (remoteFallback == RemoteFallback.ElevenLabs) "✓" else "",
-                                action = { speech.remoteFallback = RemoteFallback.ElevenLabs }
-                            )
-                            if (remoteFallback == RemoteFallback.ElevenLabs) {
                                 Rule()
-                                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                                Toggle(
+                                    stringResource(R.string.pc_gpu_enable),
+                                    if (pcGpuUrlError) stringResource(R.string.pc_gpu_needs_url) else null,
+                                    remoteBridgeEnabled,
+                                    noteLines = 2
+                                ) { on ->
+                                    if (on && bridgeUrlDraft.isBlank()) {
+                                        pcGpuUrlError = true
+                                    } else {
+                                        pcGpuUrlError = false
+                                        speech.remoteBridgeEnabled = on
+                                        if (on) probePcGpu(bridgeUrlDraft, bridgeTokenDraft)
+                                    }
+                                }
+                                if (remoteBridgeEnabled) {
+                                    Rule()
+                                    Box(Modifier.fillMaxWidth().padding(14.dp)) {
+                                        InlineLanguagePicker(
+                                            selected = selectedLanguage,
+                                            onSelect = { speech.language = it }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_bridge_server))
+                            Card {
+                                Column(Modifier.fillMaxWidth().padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                     HexFormField(
-                                        label = stringResource(R.string.bridge_elevenlabs_key_label),
-                                        value = elevenLabsKeyDraft,
-                                        placeholder = stringResource(R.string.bridge_elevenlabs_key_hint),
-                                        onValueChange = { elevenLabsKeyDraft = it; speech.elevenLabsApiKey = it }
+                                        label = stringResource(R.string.bridge_url_label),
+                                        value = bridgeUrlDraft,
+                                        placeholder = stringResource(R.string.bridge_url_hint),
+                                        onValueChange = { bridgeUrlDraft = it; speech.remoteBridgeUrl = it; pcGpuUrlError = false }
                                     )
+                                    HexFormField(
+                                        label = stringResource(R.string.bridge_token_label),
+                                        value = bridgeTokenDraft,
+                                        placeholder = stringResource(R.string.bridge_token_hint),
+                                        onValueChange = { bridgeTokenDraft = it; speech.remoteBridgeToken = it }
+                                    )
+                                    PillButton(
+                                        text = stringResource(if (pcGpuChecking) R.string.bridge_testing else R.string.bridge_test),
+                                        primary = true,
+                                        enabled = !pcGpuChecking,
+                                        mod = Modifier.fillMaxWidth()
+                                    ) { probePcGpu(bridgeUrlDraft, bridgeTokenDraft) }
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_offline_backup))
+                            Card {
+                                ChoiceRow(
+                                    title = stringResource(R.string.bridge_fallback_local),
+                                    note = stringResource(R.string.bridge_fallback_local_detail),
+                                    selected = remoteFallback == RemoteFallback.Local,
+                                    onClick = { speech.remoteFallback = RemoteFallback.Local }
+                                )
+                                Rule()
+                                ChoiceRow(
+                                    title = stringResource(R.string.bridge_fallback_elevenlabs),
+                                    note = stringResource(R.string.bridge_fallback_elevenlabs_detail),
+                                    selected = remoteFallback == RemoteFallback.ElevenLabs,
+                                    onClick = { speech.remoteFallback = RemoteFallback.ElevenLabs }
+                                )
+                                if (remoteFallback == RemoteFallback.ElevenLabs) {
+                                    Rule()
+                                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                                        HexFormField(
+                                            label = stringResource(R.string.bridge_elevenlabs_key_label),
+                                            value = elevenLabsKeyDraft,
+                                            placeholder = stringResource(R.string.bridge_elevenlabs_key_hint),
+                                            onValueChange = { elevenLabsKeyDraft = it; speech.elevenLabsApiKey = it }
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                     Page.Keyboard -> {
-                        Card {
-                            Entry(stringResource(R.string.settings_keyboard_layout),
-                                if (selectedLayout == null) stringResource(R.string.settings_layout_follows, automatic.label) else null,
-                                selectedLayout?.label ?: stringResource(R.string.settings_automatic), { open(Page.Layout) })
-                            Rule(); Entry(stringResource(R.string.settings_keyboard_height),
-                                value = if (customHeight != null) stringResource(R.string.custom_height_percent, customHeight) else stringResource(height.label),
-                                action = { open(Page.Height) })
-                            Rule(); Toggle(stringResource(R.string.settings_auto_capitalisation), stringResource(R.string.settings_auto_capitalisation_detail),
-                                autoCapitalize) { typing.autoCapitalize = it }
-                            Rule(); Toggle(stringResource(R.string.settings_autocorrect), stringResource(R.string.settings_autocorrect_detail), autocorrect) { typing.autocorrect = it }
-                            // Shown under Autocorrect while it is on, as on iPhone (it was alone on an Experiments page, on by default).
-                            if (autocorrect) { Rule(); Toggle(stringResource(R.string.settings_spatial), stringResource(R.string.settings_spatial_detail), spatial) { typing.spatial = it } }
-                            Rule(); Toggle(stringResource(R.string.settings_swipe), stringResource(R.string.settings_swipe_detail), swipe) { typing.swipe = it }
-                            Rule(); Toggle(stringResource(R.string.settings_swear_words), stringResource(R.string.settings_swear_words_detail), swearWords) { typing.suggestSwearWords = it }
-                            // The words the keyboard keeps and suggests are Android's own personal dictionary.
-                            Rule(); Entry(stringResource(R.string.settings_personal_dictionary), stringResource(R.string.settings_personal_dictionary_detail), "↗",
-                                { try { context.startActivity(Intent(Settings.ACTION_USER_DICTIONARY_SETTINGS)) } catch (_: android.content.ActivityNotFoundException) {} })
-                            Rule(); Toggle(stringResource(R.string.settings_popups), stringResource(R.string.settings_popups_detail), popups) { typing.popups = it }
-                            Rule(); Toggle(stringResource(R.string.settings_haptics), stringResource(R.string.settings_haptics_detail), haptics) { typing.haptics = it }
-                        }
-                        // With Labs › Keyboard › Test keyboard on Home, the field is on Home instead.
-                        if (!testOnHome) PracticeCard(practice) { practice = it }
-                    }
-                    Page.Privacy -> {
-                        // A statement, not rows that look tappable.
-                        // The promise is never cut short: it wraps, with the lock beside its first line.
-                        Row(verticalAlignment = Alignment.Top) {
-                            Image(painterResource(R.drawable.ic_lock), null, Modifier.padding(top = 3.dp).size(15.dp), colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
-                            Spacer(Modifier.width(8.dp)); Label(stringResource(R.string.settings_privacy_line), weight = FontWeight.Medium, lines = Int.MAX_VALUE)
-                        }
-                        Label(stringResource(R.string.settings_privacy_detail), muted = true, size = 14, lines = Int.MAX_VALUE)
-                        // What each lab keeps, one row per lab under its own name: rows with no arrow, so they read as a
-                        // list, not as links. The policy, one tap below, keeps the long form.
-                        Label(stringResource(R.string.settings_privacy_labs), muted = true, size = 14, lines = Int.MAX_VALUE)
-                        Card {
-                            listOf(R.string.learn_fixes to R.string.settings_privacy_lab_fixes,
-                                R.string.adaptive_touch to R.string.settings_privacy_lab_touch,
-                                R.string.fast_taps to R.string.settings_privacy_lab_fast_taps,
-                                R.string.pick_model to R.string.settings_privacy_lab_model,
-                                R.string.clipboard_history to R.string.settings_privacy_lab_clipboard,
-                                R.string.imported_words to R.string.settings_privacy_lab_words,
-                                R.string.learn_words to R.string.settings_privacy_lab_learned).forEachIndexed { i, (name, keeps) ->
-                                if (i != 0) Rule()
-                                Entry(stringResource(name), stringResource(keeps), titleLines = Int.MAX_VALUE, noteLines = Int.MAX_VALUE)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_layout_size))
+                            Card {
+                                Entry(stringResource(R.string.settings_keyboard_layout),
+                                    if (selectedLayout == null) stringResource(R.string.settings_layout_follows, automatic.label) else null,
+                                    selectedLayout?.label ?: stringResource(R.string.settings_automatic), { open(Page.Layout) })
+                                Rule()
+                                Entry(stringResource(R.string.settings_keyboard_height),
+                                    value = if (customHeight != null) stringResource(R.string.custom_height_percent, customHeight) else stringResource(height.label),
+                                    action = { open(Page.Height) })
                             }
                         }
-                        Label(stringResource(R.string.settings_privacy_speech_requests), muted = true, size = 14, lines = Int.MAX_VALUE)
-                        Label(stringResource(R.string.settings_privacy_speech_recognizer), muted = true, size = 14, lines = Int.MAX_VALUE)
-                        Label(stringResource(R.string.settings_privacy_feedback), muted = true, size = 14, lines = Int.MAX_VALUE)
-                        // Hex Preview's update check; Play builds have none.
-                        stringResource(R.string.settings_privacy_updates).takeIf { it.isNotEmpty() }?.let {
-                            Label(it, muted = true, size = 14, lines = Int.MAX_VALUE)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_typing))
+                            Card {
+                                Toggle(stringResource(R.string.settings_auto_capitalisation), stringResource(R.string.settings_auto_capitalisation_detail),
+                                    autoCapitalize) { typing.autoCapitalize = it }
+                                Rule(); Toggle(stringResource(R.string.settings_autocorrect), stringResource(R.string.settings_autocorrect_detail), autocorrect) { typing.autocorrect = it }
+                                if (autocorrect) { Rule(); Toggle(stringResource(R.string.settings_spatial), stringResource(R.string.settings_spatial_detail), spatial) { typing.spatial = it } }
+                                Rule(); Toggle(stringResource(R.string.settings_swipe), stringResource(R.string.settings_swipe_detail), swipe) { typing.swipe = it }
+                                Rule(); Toggle(stringResource(R.string.settings_swear_words), stringResource(R.string.settings_swear_words_detail), swearWords) { typing.suggestSwearWords = it }
+                                Rule(); Entry(stringResource(R.string.settings_personal_dictionary), stringResource(R.string.settings_personal_dictionary_detail), "↗",
+                                    { try { context.startActivity(Intent(Settings.ACTION_USER_DICTIONARY_SETTINGS)) } catch (_: android.content.ActivityNotFoundException) {} })
+                            }
                         }
-                        Card {
-                            Entry(stringResource(R.string.settings_privacy_policy), action = { open(Page.Policy) })
-                            Rule(); Entry(stringResource(R.string.settings_licences), action = { open(Page.Licences) })
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_feedback))
+                            Card {
+                                Toggle(stringResource(R.string.settings_popups), stringResource(R.string.settings_popups_detail), popups) { typing.popups = it }
+                                Rule(); Toggle(stringResource(R.string.settings_haptics), stringResource(R.string.settings_haptics_detail), haptics) { typing.haptics = it }
+                            }
+                        }
+                        // With Labs › Keyboard › Test keyboard on Home, the field is on Home instead.
+                        if (!testOnHome) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SectionHeader(stringResource(R.string.section_test_keyboard))
+                                PracticeCard(practice) { practice = it }
+                            }
+                        }
+                    }
+                    Page.Privacy -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_privacy_guarantee))
+                            Card {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Box(
+                                            Modifier.size(32.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(colorResource(R.color.page))
+                                                .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(10.dp)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Image(painterResource(R.drawable.ic_lock), null, Modifier.size(16.dp),
+                                                colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
+                                        }
+                                        Label(stringResource(R.string.settings_privacy_line), weight = FontWeight.SemiBold, lines = Int.MAX_VALUE, mod = Modifier.weight(1f))
+                                    }
+                                    Label(stringResource(R.string.settings_privacy_detail), muted = true, size = 14, lines = Int.MAX_VALUE)
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_privacy_labs))
+                            Label(stringResource(R.string.settings_privacy_labs), muted = true, size = 13, lines = Int.MAX_VALUE,
+                                mod = Modifier.padding(horizontal = 6.dp))
+                            Card {
+                                listOf(R.string.learn_fixes to R.string.settings_privacy_lab_fixes,
+                                    R.string.adaptive_touch to R.string.settings_privacy_lab_touch,
+                                    R.string.fast_taps to R.string.settings_privacy_lab_fast_taps,
+                                    R.string.pick_model to R.string.settings_privacy_lab_model,
+                                    R.string.clipboard_history to R.string.settings_privacy_lab_clipboard,
+                                    R.string.imported_words to R.string.settings_privacy_lab_words,
+                                    R.string.learn_words to R.string.settings_privacy_lab_learned).forEachIndexed { i, (name, keeps) ->
+                                    if (i != 0) Rule()
+                                    Entry(stringResource(name), stringResource(keeps), titleLines = Int.MAX_VALUE, noteLines = Int.MAX_VALUE)
+                                }
+                            }
+                            Column(Modifier.padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Label(stringResource(R.string.settings_privacy_speech_requests), muted = true, size = 13, lines = Int.MAX_VALUE)
+                                Label(stringResource(R.string.settings_privacy_speech_recognizer), muted = true, size = 13, lines = Int.MAX_VALUE)
+                                Label(stringResource(R.string.settings_privacy_feedback), muted = true, size = 13, lines = Int.MAX_VALUE)
+                                stringResource(R.string.settings_privacy_updates).takeIf { it.isNotEmpty() }?.let {
+                                    Label(it, muted = true, size = 13, lines = Int.MAX_VALUE)
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_privacy_legal))
+                            Card {
+                                Entry(stringResource(R.string.settings_privacy_policy), action = { open(Page.Policy) })
+                                Rule(); Entry(stringResource(R.string.settings_licences), action = { open(Page.Licences) })
+                            }
                         }
                     }
                     Page.Feedback -> FeedbackForm(done = { open(Page.Home) })
@@ -1156,9 +1298,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                     Page.Replacements -> WordReplacementsPage(speech, words, revision)
                     Page.WordsFile -> WordsFilePage(speech, words, revision)
                     Page.Labs -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Label(stringResource(R.string.labs_dictation), muted = true, size = 14,
-                                mod = Modifier.padding(start = 16.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionHeader(stringResource(R.string.labs_dictation))
                             Card {
                                 val size = ModelStore.english.megabytes
                                                 // Its line says what the download is and what stays as it was, and is never cut off, however
@@ -1262,26 +1403,24 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 // Labs › Dictation sounds: off, dictation is silent and no sound is loaded.
                                 DictationSoundRows(dictationSounds, soundSet, { speech.dictationSounds = it }) { open(Page.Sounds) }
                             }
-                            Label(stringResource(R.string.labs_output), muted = true, size = 14,
-                                mod = Modifier.padding(start = 16.dp))
+                            SectionHeader(stringResource(R.string.labs_output))
                             Card {
                                 Toggle(stringResource(R.string.signature), stringResource(R.string.signature_detail),
                                     signature) { speech.signature = it }
                                 if (signature) {
                                     Rule()
-                                    val ink = colorResource(R.color.ink)
                                     val problem = Signature.textProblem(signatureDraft)
                                     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        BasicTextField(value = signatureDraft, onValueChange = {
-                                            signatureDraft = it
-                                            // An invalid draft never replaces the saved line.
-                                            if (Signature.textProblem(it) == null) speech.signatureText = it.trim()
-                                        }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                                            textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 16.sp),
-                                            cursorBrush = SolidColor(ink), decorationBox = { field ->
-                                                Box { if (signatureDraft.isEmpty()) Label(Signature.DEFAULT_TEXT, muted = true); field() }
-                                            })
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        HexFormField(
+                                            label = stringResource(R.string.signature),
+                                            value = signatureDraft,
+                                            placeholder = Signature.DEFAULT_TEXT,
+                                            onValueChange = {
+                                                signatureDraft = it
+                                                if (Signature.textProblem(it) == null) speech.signatureText = it.trim()
+                                            }
+                                        )
                                         if (problem != null) Label(stringResource(when (problem) {
                                             Signature.Problem.Line -> R.string.signature_one_line
                                             Signature.Problem.Length -> R.string.signature_too_long
@@ -1292,8 +1431,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                         signatureSameLine) { speech.signatureSameLine = it }
                                 }
                             }
-                            Label(stringResource(R.string.labs_keyboard), muted = true, size = 14,
-                                mod = Modifier.padding(start = 16.dp))
+                            SectionHeader(stringResource(R.string.labs_keyboard))
                             Card {
                                 HardwareKeyboardRows(typing, revision) { open(Page.HardwareShortcuts) }
                                 Rule()
@@ -1489,8 +1627,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             }
                             // Hex Preview and debug builds only.
                             if (BuildConfig.DIAGNOSTICS) {
-                                Label(stringResource(R.string.labs_troubleshooting), muted = true, size = 14,
-                                    mod = Modifier.padding(start = 16.dp))
+                                SectionHeader(stringResource(R.string.labs_troubleshooting))
                                 Card {
                                     Entry(stringResource(R.string.diagnostics), stringResource(R.string.diagnostics_detail),
                                         action = { open(Page.Diagnostics) })
@@ -1504,25 +1641,37 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                         KeyboardHeight.entries.forEachIndexed { i, it ->
                             if (i != 0) Rule()
                             val ticked = if (customHeight != null) it.percent == customHeight else it == height
-                            Entry(stringResource(it.label), value = if (ticked) "✓" else "", action = {
-                                typing.height = it
-                                if (customHeight != null) typing.customHeightPercent = it.percent
-                                open(Page.Keyboard)
-                            })
+                            ChoiceRow(
+                                title = stringResource(it.label),
+                                selected = ticked,
+                                onClick = {
+                                    typing.height = it
+                                    if (customHeight != null) typing.customHeightPercent = it.percent
+                                    open(Page.Keyboard)
+                                }
+                            )
                         }
                     }
                     Page.KeyColors -> Card {
                         KeyColor.entries.forEachIndexed { i, it ->
                             if (i != 0) Rule()
-                            Entry(stringResource(it.label), value = if (it == keyColor) "✓" else "", action = { typing.keyColor = it; open(Page.Labs) })
+                            ChoiceRow(
+                                title = stringResource(it.label),
+                                selected = it == keyColor,
+                                onClick = { typing.keyColor = it; open(Page.Labs) }
+                            )
                         }
                     }
                     Page.HoldDelays -> HoldDelayPage(typing, revision, holdDelay) { open(Page.Labs) }
                     Page.Holds -> Card {
                         HoldSpace.entries.forEachIndexed { i, it ->
                             if (i != 0) Rule()
-                            Entry(stringResource(it.label), stringResource(it.detail),
-                                value = if (it == holdSpace) "✓" else "", action = { typing.holdSpace = it; open(Page.Labs) })
+                            ChoiceRow(
+                                title = stringResource(it.label),
+                                note = stringResource(it.detail),
+                                selected = it == holdSpace,
+                                onClick = { typing.holdSpace = it; open(Page.Labs) }
+                            )
                         }
                     }
                     Page.Sounds -> SoundSetPage(soundSet) { speech.soundSet = it }
@@ -1530,24 +1679,28 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                     Page.Styles -> Card {
                         Style.entries.forEachIndexed { i, it ->
                             if (i != 0) Rule()
-                            Entry(stringResource(it.label), value = if (it == style) "✓" else "", action = { speech.style = it; open(Page.Dictation) })
+                            ChoiceRow(
+                                title = stringResource(it.label),
+                                selected = it == style,
+                                onClick = { speech.style = it; open(Page.Dictation) }
+                            )
                         }
                     }
                     Page.Language, Page.Layout -> Card {
                         val layout = page == Page.Layout
-                        // Layouts and dictation languages are separate lists that happen to match today.
                         val choices: List<Triple<String?, Boolean, () -> Unit>> =
                             if (layout) (listOf(null) + Spoken.available(arabicLayout, koreanLayout)).map { Triple(it?.label, it == selectedLayout, { typing.layout = it }) }
                             else (listOf(null) + DictationLanguage.entries).map { Triple(it?.label, it == selectedLanguage, { speech.language = it }) }
                         choices.forEachIndexed { i, (label, chosen, pick) ->
                             if (i != 0) Rule()
-                            // Automatic dictates in one language it picks, never the one spoken: its entry says which, now.
-                            // With Labs › Automatic listens for the language, it lists the ones it chooses among.
-                            Entry(label ?: stringResource(R.string.settings_automatic),
-                                if (label != null) null else if (layout) stringResource(R.string.settings_layout_automatic_detail)
-                                else if (automaticChoices.size > 1) languageList
-                                else languageList + " · " + stringResource(R.string.dictation_language_automatic_detail),
-                                if (chosen) "✓" else "", { pick(); open(parentPage) })
+                            ChoiceRow(
+                                title = label ?: stringResource(R.string.settings_automatic),
+                                note = if (label != null) null else if (layout) stringResource(R.string.settings_layout_automatic_detail)
+                                    else if (automaticChoices.size > 1) languageList
+                                    else languageList + " · " + stringResource(R.string.dictation_language_automatic_detail),
+                                selected = chosen,
+                                onClick = { pick(); open(parentPage) }
+                            )
                         }
                     }
                     Page.Policy, Page.Licences, Page.Licence -> {
@@ -1568,12 +1721,6 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     }
 }
 
-@Composable internal fun Label(text: String, size: Int = 16, weight: FontWeight = FontWeight.Normal,
-                              muted: Boolean = false, inverted: Boolean = false, lines: Int = 1, mod: Modifier = Modifier) {
-    BasicText(text, mod, style = TextStyle(fontFamily = inter, fontWeight = weight, fontSize = size.sp,
-        lineHeight = (size + 5).sp, color = colorResource(if (inverted) R.color.page else if (muted) R.color.quiet else R.color.ink)),
-        maxLines = lines, overflow = TextOverflow.Ellipsis)
-}
 /** Plain text as paragraphs: hard-wrapped lines joined so they wrap to the screen, and a short first line
  * with no closing punctuation (the policy's section names) set as a heading. */
 @Composable private fun Document(text: String) {
@@ -1594,125 +1741,19 @@ private fun reflow(lines: List<String>) = buildString {
         append(if (ends) "\n" else " ")
     }
 }
-@Composable internal fun Action(text: String, onClick: () -> Unit) {
-    Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center) { Label(text, weight = FontWeight.Medium, size = 15) }
-}
-@Composable internal fun Card(mod: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(mod.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colorResource(R.color.sheet)), content = content)
-}
-
-@Composable
-private fun HexFormField(
-    label: String,
-    value: String,
-    placeholder: String,
-    onValueChange: (String) -> Unit
-) {
-    val ink = colorResource(R.color.ink)
-    val quiet = colorResource(R.color.quiet)
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Label(label, size = 13, weight = FontWeight.SemiBold)
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(colorResource(R.color.page))
-                .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(10.dp))
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-            textStyle = TextStyle(color = ink, fontFamily = FontFamily.Monospace, fontSize = 14.5.sp),
-            cursorBrush = SolidColor(ink),
-            decorationBox = { field ->
-                Box(contentAlignment = Alignment.CenterStart) {
-                    if (value.isEmpty()) {
-                        BasicText(
-                            placeholder,
-                            style = TextStyle(
-                                color = quiet.copy(alpha = 0.55f),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 14.5.sp
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    field()
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun <T> SegmentedToggle(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(colorResource(R.color.page))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        options.forEach { (value, label) ->
-            val isSelected = value == selected
-            Box(
-                Modifier.weight(1f)
-                    .heightIn(min = 38.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (isSelected) colorResource(R.color.ink) else Color.Transparent)
-                    .clickable(role = Role.Button) { onSelect(value) }
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Label(label, size = 13, weight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    inverted = isSelected, muted = !isSelected)
-            }
-        }
-    }
-}
-@Composable internal fun Rule() {
-    Spacer(Modifier.fillMaxWidth().padding(start = 16.dp).height(1.dp).background(colorResource(R.color.rule)))
-}
-@Composable private fun RowScope.RowTitle(title: String, note: String?, noteLines: Int = 2, titleLines: Int = 1) {
-    Column(Modifier.weight(1f)) {
-        Label(title, weight = FontWeight.Medium, lines = titleLines)
-        if (note != null) Label(note, size = 13, muted = true, lines = noteLines)
-    }
-}
-@Composable internal fun Entry(title: String, note: String? = null, value: String = "›", action: (() -> Unit)? = null,
-                               titleLines: Int = 1, noteLines: Int = 2) {
-    val click = if (action != null) Modifier.clickable(role = Role.Button, onClick = action) else Modifier
-    Row(Modifier.fillMaxWidth().then(click).heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        RowTitle(title, note, noteLines, titleLines)
-        if (value.isNotEmpty() && (action != null || value != "›")) Label(value, muted = true, size = if (value == "›") 22 else 15)
-    }
-}
-@Composable internal fun Toggle(title: String, note: String?, on: Boolean, enabled: Boolean = true, noteLines: Int = 2,
-                                change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change)
-        .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        RowTitle(title, note, noteLines)
-        Box(Modifier.size(38.dp, 23.dp).background(colorResource(if (on) R.color.ink else R.color.modifier), RoundedCornerShape(50))
-            .padding(3.dp), contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart) {
-            Spacer(Modifier.size(17.dp).background(colorResource(if (on) R.color.page else R.color.key), RoundedCornerShape(50)))
-        }
-    }
-}
 
 /** The Test keyboard… field: Keyboard's practice field, or Home's with Labs › Keyboard › Test keyboard on Home. */
 @Composable
 private fun PracticeCard(practice: String, mod: Modifier = Modifier, change: (String) -> Unit) {
-    val ink = colorResource(R.color.ink)
     Card(mod) {
-        BasicTextField(value = practice, onValueChange = change, maxLines = 4,
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 16.sp),
-            cursorBrush = SolidColor(ink), decorationBox = { field ->
-                Box { if (practice.isEmpty()) Label(stringResource(R.string.settings_test_keyboard), muted = true); field() }
-            })
+        Box(Modifier.fillMaxWidth().padding(14.dp)) {
+            HexMultilineField(
+                value = practice,
+                placeholder = stringResource(R.string.settings_test_keyboard),
+                onValueChange = change,
+                minHeightDp = 72,
+                maxLines = 4
+            )
+        }
     }
 }

@@ -54,15 +54,16 @@ internal class LocalSpeech(private val app: Context) : Recognizer {
         if (abortedJob.get() == job) return Heard(null)
         if (options.remoteBridgeEnabled && options.remoteBridgeUrl.isNotBlank()) {
             val wav = WavEncoder.encode(pcm, count)
-            val lang = if (options.candidates.size > 1) null else options.spoken.code
+            val bridgeLang = if (options.explicitLanguage) options.spoken.code else "auto"
+            val fallbackLang = if (options.explicitLanguage) options.spoken.code else null
             val onConnection: (HttpURLConnection?) -> Unit = { conn -> trackRemoteConnection(job, conn) }
-            when (val primary = RemoteSpeechClient.transcribeHexBridge(wav, options.remoteBridgeUrl, options.remoteBridgeToken, lang, onConnection)) {
+            when (val primary = RemoteSpeechClient.transcribeHexBridge(wav, options.remoteBridgeUrl, options.remoteBridgeToken, bridgeLang, onConnection)) {
                 is RemoteResult.Text -> return if (abortedJob.get() == job) Heard(null) else Heard(primary.text)
                 is RemoteResult.Error -> {
                     if (abortedJob.get() == job) return Heard(null)
                     // 1-level user-selectable fallback: ElevenLabs Scribe v2 or local on-device Whisper.
                     if (options.remoteFallback == RemoteFallback.ElevenLabs && options.elevenLabsApiKey.isNotBlank()) {
-                        val el = RemoteSpeechClient.transcribeElevenLabs(wav, options.elevenLabsApiKey, lang, options.recognitionHints, onConnection)
+                        val el = RemoteSpeechClient.transcribeElevenLabs(wav, options.elevenLabsApiKey, fallbackLang, options.recognitionHints, onConnection)
                         if (abortedJob.get() == job) return Heard(null)
                         if (el is RemoteResult.Text) return Heard(el.text, BRIDGE_FALLBACK_ELEVENLABS_NOTE)
                     }
