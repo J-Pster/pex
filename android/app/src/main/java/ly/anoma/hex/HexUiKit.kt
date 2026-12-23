@@ -33,7 +33,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -401,42 +409,89 @@ internal fun HexFormField(
     label: String,
     value: String,
     placeholder: String,
-    onValueChange: (String) -> Unit
+    onValueChange: (String) -> Unit,
+    secret: Boolean = false
 ) {
     val ink = colorResource(R.color.ink)
     val quiet = colorResource(R.color.quiet)
+    var revealed by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Label(label, size = 13, weight = FontWeight.SemiBold)
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
             singleLine = true,
+            visualTransformation = if (secret && !revealed) PasswordVisualTransformation() else VisualTransformation.None,
             modifier = Modifier.fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(colorResource(R.color.page))
                 .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(10.dp))
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(start = 12.dp, end = if (secret) 6.dp else 12.dp, top = 10.dp, bottom = 10.dp),
             textStyle = TextStyle(color = ink, fontFamily = FontFamily.Monospace, fontSize = 14.5.sp),
             cursorBrush = SolidColor(ink),
             decorationBox = { field ->
-                Box(contentAlignment = Alignment.CenterStart) {
-                    if (value.isEmpty()) {
-                        BasicText(
-                            placeholder,
-                            style = TextStyle(
-                                color = quiet.copy(alpha = 0.55f),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 14.5.sp
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty()) {
+                            BasicText(
+                                placeholder,
+                                style = TextStyle(
+                                    color = quiet.copy(alpha = 0.55f),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 14.5.sp
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        field()
                     }
-                    field()
+                    if (secret) {
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(role = Role.Button) { revealed = !revealed },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            EyeIcon(revealed = revealed, tint = quiet)
+                        }
+                    }
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun EyeIcon(revealed: Boolean, tint: Color) {
+    Canvas(Modifier.size(18.dp)) {
+        val stroke = Stroke(width = 1.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val w = size.width
+        val h = size.height
+        val cy = h * 0.5f
+        val eye = Path().apply {
+            moveTo(w * 0.08f, cy)
+            quadraticTo(w * 0.5f, h * 0.06f, w * 0.92f, cy)
+            quadraticTo(w * 0.5f, h * 0.94f, w * 0.08f, cy)
+            close()
+        }
+        drawPath(eye, color = tint, style = stroke)
+        drawCircle(color = tint, radius = w * 0.14f, center = Offset(w * 0.5f, cy), style = stroke)
+        if (revealed) {
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.16f, h * 0.84f),
+                end = Offset(w * 0.84f, h * 0.16f),
+                strokeWidth = 1.75.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+        }
     }
 }
 
