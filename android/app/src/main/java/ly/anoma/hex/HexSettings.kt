@@ -11,15 +11,20 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.boundsInWindow
@@ -35,11 +40,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ly.anoma.hex.bubble.BubblePreferences
 import ly.anoma.hex.bubble.BubbleStatus
+import java.util.Locale
+import kotlin.math.abs
 import ly.anoma.hex.diagnostics.DiagnosticsPage
 import ly.anoma.hex.feedback.Feedback
 import ly.anoma.hex.feedback.FeedbackForm
@@ -147,17 +156,29 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
         })
     }
     var licence by rememberSaveable { mutableStateOf("") }
+    var languageParent by rememberSaveable { mutableStateOf(Page.Dictation) }
     var practice by remember { mutableStateOf("") }
     val context = LocalContext.current
     // The activity and the IME write the same preferences.
     // Observe them even while trying the keyboard inside this page.
+    val bubblePrefs = remember(context) { BubblePreferences(context) }
     var revision by remember { mutableIntStateOf(0) }
     DisposableEffect(context) {
-        val stores = listOf("speech", "typing", AdaptiveTouchStore.FILE, ModelChoiceStore.FILE).map { context.getSharedPreferences(it, Context.MODE_PRIVATE) }
+        val stores = listOf("speech", "typing", BubblePreferences.PREFS_NAME, AdaptiveTouchStore.FILE, ModelChoiceStore.FILE)
+            .map { context.getSharedPreferences(it, Context.MODE_PRIVATE) }
         val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
         stores.forEach { it.registerOnSharedPreferenceChangeListener(changed) }
         onDispose { stores.forEach { it.unregisterOnSharedPreferenceChangeListener(changed) } }
     }
+    val bubbleScale = remember(revision) { bubblePrefs.scale }
+    val bubbleOpacity = remember(revision) { bubblePrefs.opacity }
+    val bubbleAutoShrink = remember(revision) { bubblePrefs.autoShrink }
+    val bubbleOnlyFields = remember(revision) { bubblePrefs.showOnlyInTextFields }
+    val bubbleAutoPaste = remember(revision) { bubblePrefs.autoPaste }
+    val bubbleAutoCopy = remember(revision) { bubblePrefs.autoCopy }
+    val bubbleHaptics = remember(revision) { bubblePrefs.haptics }
+    val bubblePaused = remember(revision) { bubblePrefs.paused }
+    var bubbleCustomizeExpanded by rememberSaveable { mutableStateOf(false) }
     val automatic = remember(revision, LocalConfiguration.current) { speech.spoken }
     // What Automatic dictates in: one language, or with Labs › Automatic listens for the language those it chooses among.
     val automaticChoices = remember(revision, LocalConfiguration.current) { speech.automaticCandidates }
@@ -283,7 +304,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
         if (page == Page.Feedback && next != Page.Feedback) { if (Feedback.sending) return; Feedback.close() }
         if (phase != SpeechPhase.Idle) cancel(); page = next
     }
-    BackHandler(page != Page.Home) { open(page.parent) }
+    val parentPage = if (page == Page.Language) languageParent else page.parent
+    BackHandler(page != Page.Home) { open(parentPage) }
     // Home's dictation result, painted over in the form's picture of Hex: a transcript never leaves the phone.
     var transcriptCard by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var transcriptCut by remember { mutableStateOf(false) }
@@ -314,16 +336,60 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
             Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Column {
+                if (page == Page.Home) {
+                    val bubbleLive = setup.bubble && !bubblePaused
+                    val dotColor = when {
+                        bubbleLive -> Color(0xFF2E9E5B)
+                        setup.bubble && bubblePaused -> Color(0xFFD99B26)
+                        else -> colorResource(R.color.quiet)
+                    }
+                    val statusText = stringResource(when {
+                        bubbleLive -> R.string.home_status_active
+                        setup.bubble && bubblePaused -> R.string.home_status_paused
+                        else -> R.string.home_status_off
+                    })
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Image(painterResource(R.drawable.hex_mark), null, Modifier.size(26.dp),
+                                colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
+                            Label(stringResource(R.string.app_name), size = 24, weight = FontWeight.SemiBold,
+                                mod = Modifier.semantics { heading() })
+                            Row(
+                                Modifier.clip(RoundedCornerShape(12.dp))
+                                    .background(colorResource(R.color.sheet))
+                                    .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+                                Label(statusText, size = 12, weight = FontWeight.Medium, muted = !bubbleLive)
+                            }
+                        }
+                        val langBadge = (selectedLanguage?.code ?: automatic.code).uppercase(Locale.ROOT)
+                        Row(
+                            Modifier.heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colorResource(R.color.sheet))
+                                .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(12.dp))
+                                .clickable(role = Role.Button) { languageParent = Page.Home; open(Page.Language) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Label(langBadge, size = 12, weight = FontWeight.SemiBold)
+                        }
+                    }
+                } else {
                     Row(Modifier.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (page == Page.Home) Image(painterResource(R.drawable.hex_mark), null, Modifier.size(27.dp),
-                            colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
-                        else Box(Modifier.size(44.dp).clickable(role = Role.Button) { open(page.parent) },
+                        Box(Modifier.size(44.dp).clickable(role = Role.Button) { open(parentPage) },
                             contentAlignment = Alignment.CenterStart) {
                             Image(painterResource(R.drawable.ic_back), stringResource(R.string.back), Modifier.size(24.dp),
                                 colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
                         }
-                        if (page == Page.Home) Spacer(Modifier.width(10.dp))
                         Label(when {
                             page == Page.Licence -> licence
                             page == Page.Feedback && Feedback.phase is Feedback.Phase.Sent -> stringResource(R.string.feedback_thanks_title)
@@ -331,73 +397,267 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                         }, size = 26, weight = FontWeight.SemiBold,
                             lines = 2, mod = Modifier.semantics { heading() })
                     }
-                    if (page == Page.Home) {
-                        val steps = listOf(setup.mic, setup.bubble || setup.chosen).count { !it }
-                        val status = when {
-                            steps > 0 -> pluralStringResource(R.plurals.home_finish_setup, steps, steps)
-                            // Setup's download still running after it: the first dictations use the smaller built-in model.
-                            model is ModelStore.State.Loading -> stringResource(R.string.home_ready_downloading, model.percent)
-                            else -> stringResource(R.string.home_ready)
-                        }
-                        Row((if (steps > 0) Modifier.clickable(role = Role.Button) { setupPage(1) } else Modifier)
-                            .heightIn(min = if (steps > 0) 44.dp else 26.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (steps == 0) Image(painterResource(R.drawable.ic_check), null, Modifier.size(16.dp),
-                                colorFilter = ColorFilter.tint(colorResource(R.color.quiet)))
-                            Spacer(Modifier.width(4.dp)); Label(status, muted = true, size = 14)
-                            if (steps > 0) Label("  ›", muted = true)
-                        }
-                    }
                 }
                 when (page) {
                     Page.Home -> {
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colorResource(R.color.ink))
-                            .height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f).fillMaxHeight().clickable(phase != SpeechPhase.Transcribing, role = Role.Button) { dictate() },
-                                contentAlignment = Alignment.Center) {
-                                Label(stringResource(when (phase) {
-                                    SpeechPhase.Idle -> R.string.home_dictate
-                                    SpeechPhase.Transcribing -> R.string.home_transcribing
-                                    else -> R.string.home_finish
-                                }), inverted = true, weight = FontWeight.SemiBold)
+                        val bubbleLive = setup.bubble && !bubblePaused
+                        // OpenWisp-inspired minimal Hero: live Bubble glyph + primary Start/Pause/Enable pill + quick style pills
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
+                                Modifier.size(58.dp)
+                                    .alpha(if (bubbleLive) bubbleOpacity else 0.55f)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(colorResource(if (bubbleLive) R.color.ink else R.color.sheet))
+                                    .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(18.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    painterResource(R.drawable.hex_mark),
+                                    null,
+                                    Modifier.size(28.dp),
+                                    colorFilter = ColorFilter.tint(colorResource(if (bubbleLive) R.color.page else R.color.ink))
+                                )
                             }
-                            if (phase != SpeechPhase.Idle) Box(Modifier.fillMaxHeight().width(68.dp).clickable(role = Role.Button) { cancel() },
-                                contentAlignment = Alignment.Center) { Label(stringResource(R.string.home_cancel), inverted = true, size = 14) }
+                            val primaryBtnLabel = stringResource(when {
+                                !setup.mic -> R.string.home_btn_allow_mic
+                                !setup.bubble -> R.string.home_btn_enable_bubble
+                                bubblePaused -> R.string.home_btn_start_bubble
+                                else -> R.string.home_btn_pause_bubble
+                            })
+                            Box(
+                                Modifier.fillMaxWidth(0.80f).height(48.dp)
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .background(colorResource(if (bubbleLive) R.color.sheet else R.color.ink))
+                                    .then(if (bubbleLive) Modifier.border(1.dp, colorResource(R.color.rule), RoundedCornerShape(24.dp)) else Modifier)
+                                    .clickable(role = Role.Button) {
+                                        when {
+                                            !setup.mic -> setupPage(1)
+                                            !setup.bubble -> BubbleStatus.openAccessibilitySettings(context)
+                                            else -> bubblePrefs.paused = !bubblePaused
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Label(primaryBtnLabel, weight = FontWeight.SemiBold, inverted = !bubbleLive)
+                            }
+                            // Quick Style Pills
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                            ) {
+                                Style.entries.forEach { s ->
+                                    val selected = style == s
+                                    Box(
+                                        Modifier.heightIn(min = 36.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(colorResource(if (selected) R.color.ink else R.color.sheet))
+                                            .then(if (!selected) Modifier.border(1.dp, colorResource(R.color.rule), RoundedCornerShape(50)) else Modifier)
+                                            .clickable(role = Role.Button) { speech.style = s }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Label(stringResource(s.label), size = 13, weight = FontWeight.Medium, inverted = selected)
+                                    }
+                                }
+                            }
                         }
-                        if (transcript.isNotEmpty()) Card(Modifier.onGloballyPositioned {
+
+                        // Engine Mode Card (Desktop GPU via Tailscale vs On-Device Local Whisper)
+                        Card {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Label(stringResource(R.string.home_engine_section), size = 13, weight = FontWeight.Medium, muted = true)
+                                SegmentedToggle(
+                                    options = listOf(
+                                        true to stringResource(R.string.home_engine_gpu),
+                                        false to stringResource(R.string.home_engine_local)
+                                    ),
+                                    selected = remoteBridgeEnabled,
+                                    onSelect = { speech.remoteBridgeEnabled = it }
+                                )
+                                val engineLine = if (remoteBridgeEnabled) {
+                                    if (speech.remoteBridgeUrl.isNotBlank())
+                                        stringResource(R.string.home_engine_gpu_ready, speech.remoteBridgeUrl.removePrefix("http://").removePrefix("https://"))
+                                    else stringResource(R.string.home_engine_gpu_unconfigured)
+                                } else {
+                                    val modelName = when {
+                                        localModel == LocalWhisperModel.LargeV3Turbo && largeTurbo == ModelStore.State.Ready -> "Large-v3-Turbo"
+                                        model == ModelStore.State.Ready -> "Small"
+                                        else -> "Built-in Tiny"
+                                    }
+                                    stringResource(R.string.home_engine_local_ready, modelName)
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Label(engineLine, size = 13, muted = true, lines = 2)
+                                        if (remoteBridgeEnabled) {
+                                            Label(
+                                                stringResource(if (remoteFallback == RemoteFallback.ElevenLabs)
+                                                    R.string.home_engine_backup_elevenlabs else R.string.home_engine_backup_local),
+                                                size = 12, muted = true
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        Modifier.clip(RoundedCornerShape(8.dp))
+                                            .clickable(role = Role.Button) { open(Page.Dictation) }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Label(stringResource(R.string.home_engine_configure), size = 13, weight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Inline Dictation Playground Card
+                        Card(Modifier.onGloballyPositioned {
                             transcriptCard = it.boundsInWindow()
                             transcriptCut = transcriptCard!!.height < it.size.height - 1 || transcriptCard!!.width < it.size.width - 1
                         }) {
-                            SelectionContainer { Label(transcript, mod = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp), lines = Int.MAX_VALUE) }
-                            // iPhone Hex's Copy and Clear. Android 13 and later show their own copied preview.
-                            Row(Modifier.padding(horizontal = 4.dp)) {
-                                Action(stringResource(if (copied) R.string.home_copied else R.string.home_copy)) {
-                                    context.getSystemService(ClipboardManager::class.java)
-                                        ?.setPrimaryClip(hexClip(context.getString(R.string.app_name), transcript))
-                                    copied = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    val isRecording = phase == SpeechPhase.Opening || phase == SpeechPhase.Listening
+                                    Box(
+                                        Modifier.size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isRecording) Color(0xFFD94B4B) else colorResource(R.color.ink))
+                                            .clickable(phase != SpeechPhase.Transcribing, role = Role.Button) { dictate() },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Label(
+                                            if (isRecording) "■" else "●",
+                                            size = 14,
+                                            inverted = !isRecording,
+                                            mod = Modifier
+                                        )
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Label(
+                                            stringResource(when (phase) {
+                                                SpeechPhase.Idle -> R.string.home_playground_idle
+                                                SpeechPhase.Transcribing -> R.string.home_playground_transcribing
+                                                else -> R.string.home_playground_listening
+                                            }),
+                                            size = 14, weight = FontWeight.Medium, lines = 2
+                                        )
+                                        if (notice != null) Label(notice, size = 12, muted = true, lines = 2)
+                                    }
+                                    if (phase != SpeechPhase.Idle) {
+                                        Box(
+                                            Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(8.dp))
+                                                .clickable(role = Role.Button) { cancel() }
+                                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Label(stringResource(R.string.home_cancel), size = 13, muted = true)
+                                        }
+                                    }
                                 }
-                                Action(stringResource(R.string.home_clear), clear)
+                                if (transcript.isNotEmpty()) {
+                                    Rule()
+                                    SelectionContainer {
+                                        Label(transcript, size = 15, lines = Int.MAX_VALUE)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Action(stringResource(if (copied) R.string.home_copied else R.string.home_copy)) {
+                                            context.getSystemService(ClipboardManager::class.java)
+                                                ?.setPrimaryClip(hexClip(context.getString(R.string.app_name), transcript))
+                                            copied = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                                        }
+                                        Action(stringResource(R.string.home_clear), clear)
+                                    }
+                                }
                             }
                         }
-                        if (notice != null) Label(notice, muted = true, size = 14, lines = 3)
+
                         if (testOnHome) PracticeCard(practice, Modifier.onGloballyPositioned {
                             practiceCard = it.boundsInWindow()
                             practiceCut = practiceCard!!.height < it.size.height - 1 || practiceCard!!.width < it.size.width - 1
                         }) { practice = it }
                         Updates.HomeCard()
+
+                        // Collapsible Floating Bubble Customization Card (OpenWisp-inspired)
                         Card {
-                            Entry(
-                                stringResource(R.string.bubble_title),
-                                stringResource(if (setup.bubble) R.string.bubble_on_detail else R.string.bubble_off_detail),
-                                stringResource(if (setup.bubble) R.string.bubble_on else R.string.bubble_off),
-                                action = { BubbleStatus.openAccessibilitySettings(context) },
-                                noteLines = 3
-                            )
-                        }
-                        Card {
-                            listOf(Page.Dictation, Page.Keyboard, Page.Privacy, Page.Labs).forEachIndexed { i, dest ->
-                                if (i != 0) Rule()
-                                Entry(stringResource(dest.title), action = { open(dest) })
+                            val sizeSummary = String.format(Locale.US, "%.2g×", bubbleScale)
+                            val opacityPct = "${(bubbleOpacity * 100).toInt()}%"
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clickable(role = Role.Button) { bubbleCustomizeExpanded = !bubbleCustomizeExpanded }
+                                    .heightIn(min = 52.dp)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Label(stringResource(R.string.bubble_custom_section), weight = FontWeight.Medium)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Label("$sizeSummary · $opacityPct", size = 13, muted = true)
+                                    Label(if (bubbleCustomizeExpanded) "−" else "+", size = 18, muted = true)
+                                }
                             }
+                            if (bubbleCustomizeExpanded) {
+                                Rule()
+                                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Label(stringResource(R.string.bubble_custom_size), size = 13, muted = true)
+                                    val sizeOptions = listOf(0.70f to "0.7×", 0.85f to "0.85×", 1.00f to "1.0×", 1.15f to "1.15×")
+                                    val nearestSize = sizeOptions.minBy { abs(it.first - bubbleScale) }.first
+                                    SegmentedToggle(
+                                        options = sizeOptions,
+                                        selected = nearestSize,
+                                        onSelect = { bubblePrefs.scale = it }
+                                    )
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Label(stringResource(R.string.bubble_custom_opacity), size = 13, muted = true)
+                                        BasicText(
+                                            opacityPct,
+                                            style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = colorResource(R.color.ink))
+                                        )
+                                    }
+                                    Slider(
+                                        value = bubbleOpacity,
+                                        onValueChange = { bubblePrefs.opacity = it },
+                                        valueRange = BubblePreferences.MIN_OPACITY..BubblePreferences.MAX_OPACITY,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = colorResource(R.color.ink),
+                                            activeTrackColor = colorResource(R.color.ink),
+                                            inactiveTrackColor = colorResource(R.color.rule)
+                                        )
+                                    )
+                                }
+                                Rule()
+                                Toggle(stringResource(R.string.bubble_custom_auto_shrink),
+                                    stringResource(R.string.bubble_custom_auto_shrink_detail),
+                                    bubbleAutoShrink) { bubblePrefs.autoShrink = it }
+                                Rule()
+                                Toggle(stringResource(R.string.bubble_custom_only_fields),
+                                    stringResource(R.string.bubble_custom_only_fields_detail),
+                                    bubbleOnlyFields) { bubblePrefs.showOnlyInTextFields = it }
+                                Rule()
+                                Toggle(stringResource(R.string.bubble_custom_auto_paste), null, bubbleAutoPaste) { bubblePrefs.autoPaste = it }
+                                Rule()
+                                Toggle(stringResource(R.string.bubble_custom_auto_copy), null, bubbleAutoCopy) { bubblePrefs.autoCopy = it }
+                                Rule()
+                                Toggle(stringResource(R.string.bubble_custom_haptics), null, bubbleHaptics) { bubblePrefs.haptics = it }
+                            }
+                        }
+
+                        // Organized Settings Navigation Card
+                        Card {
+                            Entry(stringResource(R.string.home_nav_models_server), action = { open(Page.Dictation) })
+                            Rule(); Entry(stringResource(R.string.settings_keyboard), action = { open(Page.Keyboard) })
+                            Rule(); Entry(stringResource(R.string.settings_privacy), action = { open(Page.Privacy) })
+                            Rule(); Entry(stringResource(R.string.settings_labs), action = { open(Page.Labs) })
                         }
                         Card {
                             Entry(stringResource(R.string.home_keyboard_settings), value = "↗", action = systemSettings)
@@ -419,7 +679,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 endWithPeriod) { speech.endWithPeriod = it }
                             Rule(); Entry(stringResource(R.string.settings_dictation_language),
                                 if (selectedLanguage == null) languageList else null,
-                                selectedLanguage?.label ?: stringResource(R.string.settings_automatic), { open(Page.Language) })
+                                selectedLanguage?.label ?: stringResource(R.string.settings_automatic), { languageParent = Page.Dictation; open(Page.Language) })
                         }
                         Card {
                             // Whisper translates only into English, and Hex offers it only for Spanish: say which pair, and when
@@ -1073,7 +1333,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 if (label != null) null else if (layout) stringResource(R.string.settings_layout_automatic_detail)
                                 else if (automaticChoices.size > 1) languageList
                                 else languageList + " · " + stringResource(R.string.dictation_language_automatic_detail),
-                                if (chosen) "✓" else "", { pick(); open(page.parent) })
+                                if (chosen) "✓" else "", { pick(); open(parentPage) })
                         }
                     }
                     Page.Policy, Page.Licences, Page.Licence -> {
@@ -1125,7 +1385,34 @@ private fun reflow(lines: List<String>) = buildString {
         contentAlignment = Alignment.Center) { Label(text, weight = FontWeight.Medium, size = 15) }
 }
 @Composable internal fun Card(mod: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(mod.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colorResource(R.color.sheet)), content = content)
+    Column(mod.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colorResource(R.color.sheet)), content = content)
+}
+
+@Composable
+private fun <T> SegmentedToggle(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colorResource(R.color.page))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        options.forEach { (value, label) ->
+            val isSelected = value == selected
+            Box(
+                Modifier.weight(1f)
+                    .heightIn(min = 38.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (isSelected) colorResource(R.color.ink) else Color.Transparent)
+                    .clickable(role = Role.Button) { onSelect(value) }
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Label(label, size = 13, weight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    inverted = isSelected, muted = !isSelected)
+            }
+        }
+    }
 }
 @Composable internal fun Rule() {
     Spacer(Modifier.fillMaxWidth().padding(start = 16.dp).height(1.dp).background(colorResource(R.color.rule)))

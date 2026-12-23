@@ -6,30 +6,37 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.view.Choreographer
 import android.view.View
 import ly.anoma.hex.speech.SpeechPhase
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** Floating dictation bubble & expanded pill matching Hex's monochrome visual language. */
+/** Floating dictation bubble, slim edge-shrunk handle, and expanded recording pill
+ * matching Hex's monochrome visual language with OpenWisp-inspired polish. */
 internal class BubbleView(context: Context) : View(context) {
 
     companion object {
-        private val BAR_WEIGHTS = floatArrayOf(0.45f, 0.78f, 1.0f, 1.0f, 0.78f, 0.45f)
+        private val BAR_WEIGHTS = floatArrayOf(0.42f, 0.72f, 1.0f, 1.0f, 0.72f, 0.42f)
         private const val LEVEL_SMOOTHING = 0.32f
         private const val INK_DARK = 0xFF191C20.toInt()
         private const val INK_TRANSCRIBING = 0xFF282D34.toInt()
         private const val BORDER_LIGHT = 0x44FFFFFF
         private const val FG_LIGHT = 0xFFF5F6F7.toInt()
+        private const val FG_MUTED = 0xB3F5F6F7.toInt()
         private const val CANCEL_RED = 0xFFD94B4B.toInt()
         private const val CONFIRM_GREEN = 0xFF2E9E5B.toInt()
     }
 
     private var phase = SpeechPhase.Idle
+    private var shrunk = false
+    private var anchoredRight = true
+    private var elapsedSeconds = 0
     private var targetAudioLevel = 0f
     private var displayedAudioLevel = 0f
     private var pulsePhase = 0f
@@ -52,7 +59,7 @@ internal class BubbleView(context: Context) : View(context) {
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = BORDER_LIGHT
         style = Paint.Style.STROKE
-        strokeWidth = 1.5f * resources.displayMetrics.density
+        strokeWidth = 1.25f * resources.displayMetrics.density
     }
     private val markPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = FG_LIGHT
@@ -69,6 +76,11 @@ internal class BubbleView(context: Context) : View(context) {
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    private val timerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = FG_MUTED
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.MONOSPACE
+    }
     private val bounds = RectF()
     private val hexPath = Path()
     private val checkPath = Path()
@@ -78,13 +90,28 @@ internal class BubbleView(context: Context) : View(context) {
         phase = newPhase
         backgroundPaint.color = if (newPhase == SpeechPhase.Transcribing) INK_TRANSCRIBING else INK_DARK
         if (newPhase != SpeechPhase.Idle) {
+            shrunk = false
             startAnimationLoopIfNeeded()
         } else {
             stopAnimationLoop()
             targetAudioLevel = 0f
             displayedAudioLevel = 0f
+            elapsedSeconds = 0
         }
         invalidate()
+    }
+
+    fun setShrunk(isShrunk: Boolean, isRightEdge: Boolean) {
+        if (shrunk == isShrunk && anchoredRight == isRightEdge) return
+        shrunk = isShrunk
+        anchoredRight = isRightEdge
+        invalidate()
+    }
+
+    fun setElapsedSeconds(sec: Int) {
+        if (elapsedSeconds == sec) return
+        elapsedSeconds = sec
+        if (phase == SpeechPhase.Listening) invalidate()
     }
 
     fun setAudioLevel(level: Float) {
@@ -118,19 +145,36 @@ internal class BubbleView(context: Context) : View(context) {
         val inset = borderPaint.strokeWidth / 2f
         bounds.set(inset, inset, width - inset, height - inset)
         when (phase) {
-            SpeechPhase.Idle -> drawIdle(canvas)
+            SpeechPhase.Idle -> if (shrunk) drawShrunkHandle(canvas) else drawIdle(canvas)
             SpeechPhase.Opening -> drawPill(canvas, listening = false, transcribing = false)
             SpeechPhase.Listening -> drawPill(canvas, listening = true, transcribing = false)
             SpeechPhase.Transcribing -> drawPill(canvas, listening = false, transcribing = true)
         }
     }
 
+    private fun drawShrunkHandle(canvas: Canvas) {
+        val r = width / 2f
+        canvas.drawRoundRect(bounds, r, r, backgroundPaint)
+        canvas.drawRoundRect(bounds, r, r, borderPaint)
+
+        // Subtle vertical grip bar inside the docked edge handle
+        val barW = (width * 0.16f).coerceAtLeast(2.5f)
+        val barH = height * 0.36f
+        val cx = width / 2f
+        val cy = height / 2f
+        canvas.drawRoundRect(
+            RectF(cx - barW / 2f, cy - barH / 2f, cx + barW / 2f, cy + barH / 2f),
+            barW / 2f,
+            barW / 2f,
+            barPaint
+        )
+    }
+
     private fun drawIdle(canvas: Canvas) {
-        val radius = width * 0.28f
+        val radius = width * 0.30f
         canvas.drawRoundRect(bounds, radius, radius, backgroundPaint)
         canvas.drawRoundRect(bounds, radius, radius, borderPaint)
 
-        // Draw crisp Hex geometric hexagon mark
         val cx = width / 2f
         val cy = height / 2f
         val r = width * 0.27f
@@ -196,11 +240,13 @@ internal class BubbleView(context: Context) : View(context) {
     private fun drawWaveform(canvas: Canvas, listening: Boolean, transcribing: Boolean) {
         val zoneLeft = width / 3f
         val zoneWidth = width / 3f
+        val showTimer = listening && elapsedSeconds >= 1
+        val waveCenterY = if (showTimer) height * 0.38f else height / 2f
+        val maxBarHeight = if (showTimer) height * 0.44f else height * 0.64f
+        val minBarHeight = height * 0.14f
+
         val gap = zoneWidth / (BAR_WEIGHTS.size * 2f)
         val barWidth = gap
-        val maxBarHeight = height * 0.68f
-        val minBarHeight = height * 0.16f
-        val centerY = height / 2f
         val level = if (listening) (sqrt(displayedAudioLevel) * 2.4f).coerceIn(0.18f, 1f) else 0.35f
 
         for (i in BAR_WEIGHTS.indices) {
@@ -212,11 +258,17 @@ internal class BubbleView(context: Context) : View(context) {
             val barHeight = max(minBarHeight, maxBarHeight * dynamicScale)
             val x = zoneLeft + gap + i * (barWidth + gap)
             canvas.drawRoundRect(
-                RectF(x, centerY - barHeight / 2f, x + barWidth, centerY + barHeight / 2f),
+                RectF(x, waveCenterY - barHeight / 2f, x + barWidth, waveCenterY + barHeight / 2f),
                 barWidth / 2f,
                 barWidth / 2f,
                 barPaint
             )
+        }
+
+        if (showTimer) {
+            timerPaint.textSize = height * 0.20f
+            val label = String.format(Locale.US, "%d:%02d", elapsedSeconds / 60, elapsedSeconds % 60)
+            canvas.drawText(label, width / 2f, height * 0.84f, timerPaint)
         }
     }
 }

@@ -15,7 +15,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -26,6 +29,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
@@ -98,8 +102,10 @@ class MainActivity : ComponentActivity() {
             // Home's Dictate bar too: onStop cancels, so the screen mustn't sleep mid-dictation.
             update = { next, reason -> phase = next; notice = speechNote(reason); window.keepAwake(next) },
             meter = {}, insert = { text, _, _, _ -> transcript = text })
-        // Setup is page 1 and its try page 2 (page 0, the welcome before them, is now part of page 1); Home is 3.
-        page = prefs.getInt("page", 1).coerceIn(1, 3)
+        // Page 1: Welcome & Mic, Page 2: Choose Input Mode (Bubble vs Keyboard), Page 3: Try it, Page 4: Home.
+        // Migrate legacy saved page 3 (old Home) to 4 if setup is already complete.
+        val savedPage = prefs.getInt("page", 1)
+        page = if (savedPage == 3 && prefs.getBoolean("setupV2", false).not()) 4 else savedPage.coerceIn(1, 4)
         // The keyboard's Settings tool opens Hex on its Keyboard page for the launch that carried the extra.
         // The task keeps its base intent, so a Recents relaunch still carries it: a restored or history
         // launch ignores it.
@@ -124,9 +130,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             HexTheme {
                 BackHandler(page == 2) { go(1) }
-                BackHandler(page == 1 && setup.ready) { go(3) }
+                BackHandler(page == 3) { go(2) }
+                BackHandler(page == 1 && setup.ready) { go(4) }
                 val model = ModelStore.small.state.collectAsState().value
-                if (page == 3) HexSettings(setup, speech, typing, model, ::modelRowAction,
+                if (page == 4) HexSettings(setup, speech, typing, model, ::modelRowAction,
                     phase, transcript, notice, ::dictate, { capture.cancel(sound = true) }, { transcript = "" }, { go(it) },
                     { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
                     startPage = startPage)
@@ -157,10 +164,10 @@ class MainActivity : ComponentActivity() {
         else ModelStore.small.download(this)
     }
     private fun go(target: Int) {
-        val next = target.coerceIn(1, 3)
-        if (page == 3 && next != 3) { capture.cancel(); transcript = "" }
+        val next = target.coerceIn(1, 4)
+        if (page == 4 && next != 4) { capture.cancel(); transcript = "" }
         page = next
-        prefs.edit().putInt("page", next).apply()
+        prefs.edit().putInt("page", next).putBoolean("setupV2", true).apply()
     }
     private fun refresh() {
         val id = imm.enabledInputMethodList.firstOrNull { it.packageName == packageName }?.id
@@ -190,10 +197,10 @@ class MainActivity : ComponentActivity() {
         refresh()
         // Android asks for two steps (turn Hex on, then pick it); this saves the second tap. Android only shows
         // the picker to the window it already treats as focused, which it learns just after this call.
-        if (enabling && page == 1) {
+        if (enabling && page == 2) {
             enabling = false
             if (setup.enabled && !setup.chosen) window.decorView.postDelayed({
-                if (hasWindowFocus() && page == 1 && !setup.chosen) imm.showInputMethodPicker()
+                if (hasWindowFocus() && page == 2 && !setup.chosen) imm.showInputMethodPicker()
             }, 300)
         }
     }
@@ -222,7 +229,7 @@ private fun SetupScreen(page: Int, setup: Setup, go: (Int) -> Unit, ask: () -> U
         Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().fillMaxHeight().padding(horizontal = 24.dp)) {
                 Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (page == 2) IconButton(onClick = { go(1) }) {
+                    if (page > 1) IconButton(onClick = { go(page - 1) }) {
                         Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back), Modifier.size(22.dp))
                     } else {
                         Icon(painterResource(R.drawable.hex_mark), null, Modifier.size(24.dp))
@@ -231,71 +238,150 @@ private fun SetupScreen(page: Int, setup: Setup, go: (Int) -> Unit, ask: () -> U
                     }
                 }
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    if (page == 2) Practice(text, { text = it }, setup, choose, model)
-                    else {
-                        // Moves on by itself once the last step is done here, as iPhone Hex's setup does
-                        // (not when Back returns to a page that was already done).
-                        var wasReady by remember { mutableStateOf(setup.ready) }
-                        LaunchedEffect(setup.ready) {
-                            if (setup.ready && !wasReady) { delay(800); go(2) }
-                            wasReady = setup.ready
-                        }
-                        Spacer(Modifier.height(20.dp))
-                        OnDevice()
-                        Spacer(Modifier.height(14.dp))
-                        Heading(stringResource(R.string.setup_welcome_title))
-                        Spacer(Modifier.height(24.dp))
-                        Column(Modifier.fillMaxWidth().background(colors.surfaceVariant, RoundedCornerShape(16.dp))
-                            .padding(horizontal = 16.dp)) {
-                            SetupRow(stringResource(R.string.setup_microphone), stringResource(
-                                if (setup.micNeedsSettings) R.string.setup_microphone_blocked else R.string.setup_microphone_note), setup.mic)
-                            HorizontalDivider(color = colors.outline)
-                            SetupRow(stringResource(R.string.setup_keyboard), stringResource(when {
-                                setup.bubble -> R.string.setup_keyboard_bubble
-                                setup.chosen -> R.string.setup_keyboard_chosen
-                                setup.enabled -> R.string.setup_keyboard_enabled
-                                else -> R.string.setup_keyboard_off
-                            }), setup.bubble || setup.chosen)
-                            HorizontalDivider(color = colors.outline)
-                            ModelRow(model, rowAction)
-                            HorizontalDivider(color = colors.outline)
-                            SetupRow(stringResource(R.string.setup_language), languageNote(language), false)
-                        }
-                        // Said before Android's own warning, which every keyboard gets, so it isn't a surprise.
-                        if (setup.next == Next.Keyboard) Detail(stringResource(R.string.setup_keyboard_warning))
-                        if (setup.mic && !setup.bubble && !setup.chosen) {
-                            Spacer(Modifier.height(8.dp))
-                            TextButton(onClick = { download(); openBubble() }, modifier = Modifier.fillMaxWidth()) {
-                                Text(stringResource(R.string.setup_use_bubble))
+                    when (page) {
+                        1 -> {
+                            Spacer(Modifier.height(16.dp))
+                            OnDevice()
+                            Spacer(Modifier.height(14.dp))
+                            Heading(stringResource(R.string.setup_welcome_title))
+                            Spacer(Modifier.height(24.dp))
+                            Column(Modifier.fillMaxWidth().background(colors.surfaceVariant, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 16.dp)) {
+                                SetupRow(stringResource(R.string.setup_microphone), stringResource(
+                                    if (setup.micNeedsSettings) R.string.setup_microphone_blocked else R.string.setup_microphone_note), setup.mic)
+                                HorizontalDivider(color = colors.outline)
+                                ModelRow(model, rowAction)
+                                HorizontalDivider(color = colors.outline)
+                                SetupRow(stringResource(R.string.setup_language), languageNote(language), false)
                             }
+                            Spacer(Modifier.height(16.dp))
                         }
-                        Spacer(Modifier.height(16.dp))
+                        2 -> {
+                            Spacer(Modifier.height(12.dp))
+                            Heading(stringResource(R.string.setup_mode_title))
+                            Detail(stringResource(R.string.setup_mode_detail))
+                            Spacer(Modifier.height(22.dp))
+                            ModeChoiceCard(
+                                title = stringResource(R.string.setup_mode_bubble_title),
+                                badge = stringResource(if (setup.bubble) R.string.setup_mode_bubble_active else R.string.setup_mode_bubble_badge),
+                                description = stringResource(R.string.setup_mode_bubble_desc),
+                                actionLabel = stringResource(if (setup.bubble) R.string.setup_mode_bubble_active else R.string.setup_mode_bubble_action),
+                                active = setup.bubble,
+                                onClick = { download(); openBubble() }
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            val kbAction = when {
+                                setup.chosen -> stringResource(R.string.setup_mode_keyboard_active)
+                                setup.enabled -> stringResource(R.string.setup_mode_keyboard_choose)
+                                else -> stringResource(R.string.setup_mode_keyboard_enable)
+                            }
+                            ModeChoiceCard(
+                                title = stringResource(R.string.setup_mode_keyboard_title),
+                                badge = stringResource(if (setup.chosen) R.string.setup_mode_keyboard_active else R.string.setup_mode_keyboard_badge),
+                                description = stringResource(R.string.setup_mode_keyboard_desc),
+                                actionLabel = kbAction,
+                                active = setup.chosen,
+                                onClick = {
+                                    download()
+                                    if (!setup.enabled) enable() else choose()
+                                }
+                            )
+                            if (!setup.enabled && !setup.chosen) {
+                                Detail(stringResource(R.string.setup_keyboard_warning))
+                            }
+                            Spacer(Modifier.height(16.dp))
+                        }
+                        else -> Practice(text, { text = it }, setup, choose, model)
                     }
                 }
-                if (page == 2 && text.isBlank()) {
-                    TextButton(onClick = { keyboard?.hide(); go(3) }, modifier = Modifier.align(Alignment.End)) {
-                        Text(stringResource(R.string.setup_skip))
-                    }
-                } else {
-                    val next = setup.next
-                    Button(onClick = {
-                        if (page == 2) { keyboard?.hide(); go(3) }
-                        else {
-                            // The first tap starts the speech model's download, as Get started did.
+                when (page) {
+                    1 -> {
+                        Button(onClick = {
                             download()
-                            when (next) {
-                                Next.Microphone, Next.MicrophoneSettings -> ask()
-                                Next.Keyboard -> enable()
-                                Next.Choose -> choose()
-                                Next.Try -> go(2)
+                            if (!setup.mic) ask() else go(2)
+                        }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                            val label = when {
+                                !setup.mic && setup.micNeedsSettings -> R.string.setup_next_settings
+                                !setup.mic -> R.string.setup_next_microphone
+                                else -> R.string.setup_next
+                            }
+                            Text(stringResource(label), style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+                    2 -> {
+                        if (setup.bubble || setup.chosen) {
+                            Button(onClick = { go(3) }, shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                                Text(stringResource(R.string.setup_continue), style = MaterialTheme.typography.titleMedium)
+                            }
+                        } else {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedButton(onClick = { go(4) }, shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1f).height(52.dp)) {
+                                    Text(stringResource(R.string.setup_skip))
+                                }
+                                Button(onClick = { download(); openBubble() }, shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1.3f).height(52.dp)) {
+                                    Text(stringResource(R.string.setup_mode_bubble_title))
+                                }
                             }
                         }
-                    }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                        Text(stringResource(if (page == 2) R.string.setup_done else next.label), style = MaterialTheme.typography.titleMedium)
+                    }
+                    else -> {
+                        if (text.isBlank()) {
+                            TextButton(onClick = { keyboard?.hide(); go(4) }, modifier = Modifier.align(Alignment.End)) {
+                                Text(stringResource(R.string.setup_skip))
+                            }
+                        } else {
+                            Button(onClick = { keyboard?.hide(); go(4) }, shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                                Text(stringResource(R.string.setup_done), style = MaterialTheme.typography.titleMedium)
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun ModeChoiceCard(title: String, badge: String, description: String, actionLabel: String,
+                           active: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val borderColor = if (active) colors.primary else colors.outline
+    val borderWidth = if (active) 1.5.dp else 1.dp
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.surfaceVariant)
+            .border(borderWidth, borderColor, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (active) colors.primary else colors.surface,
+                border = if (active) null else BorderStroke(1.dp, colors.outline)
+            ) {
+                Text(
+                    badge,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (active) colors.onPrimary else colors.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
+        Text(description, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        if (!active) {
+            Text(actionLabel, color = colors.primary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                modifier = Modifier.padding(top = 2.dp))
         }
     }
 }
@@ -307,7 +393,7 @@ private fun Practice(text: String, change: (String) -> Unit, setup: Setup, choos
     val keyboard = LocalSoftwareKeyboardController.current
     Spacer(Modifier.height(16.dp))
     Heading(stringResource(R.string.setup_try_title))
-    Detail(stringResource(R.string.setup_try_detail))
+    Detail(stringResource(if (setup.bubble && !setup.chosen) R.string.setup_try_bubble_detail else R.string.setup_try_detail))
     Spacer(Modifier.height(20.dp))
     val focus = remember { FocusRequester() }
     OutlinedTextField(value = text, onValueChange = change,
@@ -319,7 +405,7 @@ private fun Practice(text: String, change: (String) -> Unit, setup: Setup, choos
     LaunchedEffect(windowFocused) {
         if (windowFocused) { focus.requestFocus(); keyboard?.show() }
     }
-    if (!setup.chosen) TextButton(onClick = choose) { Text(stringResource(R.string.setup_choose_hex)) }
+    if (!setup.chosen && !setup.bubble) TextButton(onClick = choose) { Text(stringResource(R.string.setup_choose_hex)) }
     // The keyboard and this page share Hex's process: a dictation the keyboard put in since the page opened.
     val before = remember { lastDictation.value }
     val last by lastDictation.collectAsState()
