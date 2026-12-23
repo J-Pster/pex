@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use color_eyre::eyre::{Result, eyre};
 use serde::{Deserialize, Serialize};
 
+pub const MOBILE_HISTORY_APP: &str = "PEX Android";
+
 pub const DEFAULT_PORT: u16 = 7842;
 pub const DISCOVERY_PORT: u16 = 7843;
 const DISCOVERY_MAGIC: &[u8] = b"PEX_DISCOVER_V1";
@@ -972,6 +974,9 @@ fn handle_client(
             Ok(mut resp) => {
                 let status = resp.status().as_u16();
                 let text = resp.body_mut().read_to_string().unwrap_or_default();
+                if status == 200 {
+                    record_mobile_transcription_in_history(&text, &active_model);
+                }
                 write_json(&mut stream, status, &text);
             }
             Err(e) => {
@@ -1210,6 +1215,49 @@ fn handle_history(stream: &mut TcpStream, path: &str, host: &str) {
     write_json(stream, 200, &out);
 }
 
+fn record_mobile_transcription_in_history(response_json: &str, model_id: &str) {
+    let parsed: serde_json::Value = match serde_json::from_str(response_json) {
+        Ok(val) => val,
+        Err(_) => return,
+    };
+    let text = parsed
+        .get("text")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if text.is_empty() {
+        return;
+    }
+    let Ok(dir) = crate::app_paths::support_dir() else {
+        return;
+    };
+    let retention = crate::app_settings::AppSettings::read()
+        .map(|s| s.history_retention)
+        .unwrap_or_default();
+    if retention.is_off() {
+        return;
+    }
+    let now_ms = crate::history::now_ms();
+    let mut store =
+        crate::history::HistoryStore::open(dir.join("history.json"), retention, now_ms);
+    let _ = store.record(
+        crate::history::HistoryDraft {
+            kind: crate::history::HistoryKind::Dictation,
+            raw_text: text.to_owned(),
+            final_text: text.to_owned(),
+            ocr_prompt: None,
+            application: Some(MOBILE_HISTORY_APP.to_owned()),
+            processing: None,
+            audio_ms: 0,
+            inference_ms: 0,
+            total_ms: 0,
+            recording: None,
+            model: Some(model_id.to_owned()),
+        },
+        now_ms,
+    );
+}
+
 fn serialize_history_items(
     entries: &[crate::history::HistoryEntry],
     retention: crate::history::HistoryRetention,
@@ -1220,6 +1268,7 @@ fn serialize_history_items(
     let mut filtered: Vec<&crate::history::HistoryEntry> = entries
         .iter()
         .filter(|e| !e.cancelled)
+        .filter(|e| e.application.as_deref() != Some(MOBILE_HISTORY_APP))
         .filter(|e| !e.final_text.trim().is_empty())
         .filter(|e| cutoff.is_none_or(|min_ts| e.timestamp_ms >= min_ts))
         .collect();
