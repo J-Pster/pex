@@ -834,7 +834,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 )
                                 Rule()
                                 IconEntry(
-                                    iconRes = R.drawable.ic_lock,
+                                    iconRes = R.drawable.ic_lock_outline,
                                     title = stringResource(R.string.settings_privacy),
                                     note = stringResource(R.string.home_nav_privacy_note),
                                     action = { open(Page.Privacy) }
@@ -1316,7 +1316,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                                 .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(10.dp)),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Image(painterResource(R.drawable.ic_lock), null, Modifier.size(16.dp),
+                                            Image(painterResource(R.drawable.ic_lock_outline), null, Modifier.size(18.dp),
                                                 colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
                                         }
                                         Label(stringResource(R.string.settings_privacy_line), weight = FontWeight.SemiBold, lines = Int.MAX_VALUE, mod = Modifier.weight(1f))
