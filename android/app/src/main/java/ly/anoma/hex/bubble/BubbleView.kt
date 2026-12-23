@@ -25,12 +25,13 @@ import kotlin.math.sqrt
 internal class BubbleView(context: Context) : View(context) {
 
     companion object {
-        private const val BAR_COUNT = 9
         private const val INK_DARK = 0xF214171B.toInt()
         private const val INK_ELEVATED = 0xF21E2228.toInt()
         private const val BORDER_RING = 0x33FFFFFF
         private const val FG_PRIMARY = 0xFFF5F6F7.toInt()
         private const val FG_MUTED = 0xB3AEB3BC.toInt()
+        private const val DOT_GRID_REST = 0x29FFFFFF
+        private const val DOT_GLOW_COLOR = 0x4DF5F6F7
         private const val CONFIRM_FILL = 0xFFF5F6F7.toInt()
         private const val CONFIRM_ICON = 0xFF14171B.toInt()
         private const val CANCEL_ICON = 0xFFE57373.toInt()
@@ -45,18 +46,22 @@ internal class BubbleView(context: Context) : View(context) {
     private var elapsedSeconds = 0
     private var engineTag = "Local"
     private var targetAudioLevel = 0f
-    private var wavePhase = 0f
-    private val bars = FloatArray(BAR_COUNT) { 0.16f }
+    private val recordingScope = DotScopeField(columns = 27, rows = 7)
+    private val processingScope = DotScopeField(columns = 13, rows = 5)
+    private var lastFrameNanos = 0L
     private var animationRunning = false
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
-            tickWaveform()
+            val dt = if (lastFrameNanos == 0L) 1f / 60f else ((frameTimeNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+            lastFrameNanos = frameTimeNanos
+            tickDotScope(dt)
             invalidate()
             if (phase != SpeechPhase.Idle) {
                 Choreographer.getInstance().postFrameCallback(this)
             } else {
                 animationRunning = false
+                lastFrameNanos = 0L
             }
         }
     }
@@ -76,6 +81,9 @@ internal class BubbleView(context: Context) : View(context) {
         strokeJoin = Paint.Join.ROUND
     }
     private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = FG_PRIMARY }
+    private val dotRestPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = DOT_GRID_REST }
+    private val dotGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = DOT_GLOW_COLOR }
+    private val dotCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = FG_PRIMARY }
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -105,12 +113,14 @@ internal class BubbleView(context: Context) : View(context) {
         phase = newPhase
         if (newPhase != SpeechPhase.Idle) {
             shrunk = false
+            lastFrameNanos = 0L
             startAnimationLoopIfNeeded()
         } else {
             stopAnimationLoop()
             targetAudioLevel = 0f
             elapsedSeconds = 0
-            bars.fill(0.16f)
+            recordingScope.reset()
+            processingScope.reset()
         }
         invalidate()
     }
@@ -154,26 +164,11 @@ internal class BubbleView(context: Context) : View(context) {
         }
     }
 
-    private fun tickWaveform() {
+    private fun tickDotScope(dtSeconds: Float) {
         when (phase) {
-            SpeechPhase.Listening -> {
-                val clamped = (sqrt(targetAudioLevel) * 2.1f).coerceIn(0.08f, 1f)
-                wavePhase += 0.30f
-                val mid = (BAR_COUNT - 1) / 2f
-                for (i in 0 until BAR_COUNT) {
-                    val envelope = 1f - (abs(i - mid) / (mid + 0.9f)) * 0.55f
-                    val ripple = (sin(wavePhase + i * 0.78f) * 0.5f + 0.5f)
-                    val target = (0.14f + clamped * (0.38f + 0.62f * ripple) * envelope).coerceIn(0.14f, 0.95f)
-                    bars[i] = bars[i] * 0.52f + target * 0.48f
-                }
-            }
-            SpeechPhase.Opening, SpeechPhase.Transcribing -> {
-                wavePhase += 0.22f
-                for (i in 0 until BAR_COUNT) {
-                    val w = (sin(wavePhase - i * 0.52f) * 0.5f + 0.5f)
-                    bars[i] = 0.16f + 0.58f * w * w
-                }
-            }
+            SpeechPhase.Listening -> recordingScope.step(dtSeconds, targetAudioLevel, DotScopeField.Mode.Recording)
+            SpeechPhase.Opening -> recordingScope.step(dtSeconds, 0.12f, DotScopeField.Mode.Processing)
+            SpeechPhase.Transcribing -> processingScope.step(dtSeconds, 0f, DotScopeField.Mode.Processing)
             SpeechPhase.Idle -> Unit
         }
     }
@@ -305,7 +300,7 @@ internal class BubbleView(context: Context) : View(context) {
         checkPath.lineTo(confirmCx + cs * 1.15f, rowCenterY - cs * 0.78f)
         canvas.drawPath(checkPath, iconPaint)
 
-        // Center 9-band Dynamic-Island waveform capsule
+        // Center Dot Scope matrix capsule (ported from Hex Desktop's Dot Scope)
         val pillLeft = cancelCx + btnR + gap
         val pillRight = confirmCx - btnR - gap
         val pillTop = rowCenterY - btnR
@@ -314,12 +309,12 @@ internal class BubbleView(context: Context) : View(context) {
         canvas.drawRoundRect(rect, btnR, btnR, fillPaint)
         canvas.drawRoundRect(rect, btnR, btnR, borderPaint)
 
-        drawWaveformBars(canvas, pillLeft + dp(14f), pillRight - dp(14f), rowCenterY, btnSize * 0.56f)
+        drawDotScope(canvas, recordingScope, pillLeft + dp(12f), pillRight - dp(12f), rowCenterY, btnSize * 0.62f)
     }
 
     /**
-     * Compact single-row Transcribing pill:
-     *   [ |||||  Transcribing…  (✕) ]
+     * Compact single-row Transcribing pill with Hex Desktop's Flow shimmer Dot Scope:
+     *   [ ••••••  Transcribing…  (✕) ]
      */
     private fun drawTranscribingPill(canvas: Canvas) {
         val w = width.toFloat()
@@ -331,12 +326,12 @@ internal class BubbleView(context: Context) : View(context) {
         canvas.drawRoundRect(rect, r, r, borderPaint)
 
         val cy = h / 2f
-        // Mini 5-bar traveling wave on the left
-        drawWaveformBars(canvas, dp(14f), dp(54f), cy, h * 0.44f, count = 5)
+        // Compact Dot Scope with left-to-right Flow shimmer on the left
+        drawDotScope(canvas, processingScope, dp(13f), dp(58f), cy, h * 0.50f)
 
         // Crisp status text
         val textBaseline = cy - (statusTextPaint.descent() + statusTextPaint.ascent()) / 2f
-        canvas.drawText("Transcribing…", dp(64f), textBaseline, statusTextPaint)
+        canvas.drawText("Transcribing…", dp(66f), textBaseline, statusTextPaint)
 
         // Compact circular Cancel button on the right
         val btnR = dp(13f)
@@ -350,15 +345,44 @@ internal class BubbleView(context: Context) : View(context) {
         canvas.drawLine(btnCx + s, cy - s, btnCx - s, cy + s, iconPaint)
     }
 
-    private fun drawWaveformBars(canvas: Canvas, leftX: Float, rightX: Float, cy: Float, maxH: Float, count: Int = BAR_COUNT) {
-        val availW = (rightX - leftX).coerceAtLeast(dp(16f))
-        val bw = (availW / (count * 2.0f)).coerceIn(dp(2.2f), dp(3.4f))
-        val gap = if (count > 1) (availW - bw * count) / (count - 1) else 0f
-        for (i in 0 until count) {
-            val bh = (maxH * bars[i]).coerceAtLeast(bw)
-            val x = leftX + i * (bw + gap)
-            barRect.set(x, cy - bh / 2f, x + bw, cy + bh / 2f)
-            canvas.drawRoundRect(barRect, bw / 2f, bw / 2f, barPaint)
+    private fun drawDotScope(
+        canvas: Canvas,
+        scope: DotScopeField,
+        leftX: Float,
+        rightX: Float,
+        cy: Float,
+        boxH: Float
+    ) {
+        val availW = (rightX - leftX).coerceAtLeast(dp(20f))
+        val cols = scope.columns
+        val rows = scope.rows
+        val pitchX = if (cols > 1) availW / (cols - 1) else availW
+        val pitchY = if (rows > 1) boxH / (rows - 1) else boxH
+        val baseRadius = (min(pitchX, pitchY) * 0.30f).coerceIn(dp(0.95f), dp(1.65f))
+        val topY = cy - boxH / 2f
+
+        for (r in 0 until rows) {
+            val y = topY + r * pitchY
+            for (c in 0 until cols) {
+                val x = leftX + c * pitchX
+                val idx = r * cols + c
+                val b = scope.brightness[idx]
+                val fresh = scope.freshness[idx]
+
+                // Resting dim grid dot
+                canvas.drawCircle(x, y, baseRadius * 0.85f, dotRestPaint)
+
+                if (b > 0.04f) {
+                    // Phosphor halo for active trace dots
+                    if (b > 0.22f) {
+                        dotGlowPaint.alpha = (b * 95f).toInt().coerceIn(0, 110)
+                        canvas.drawCircle(x, y, baseRadius * (1.75f + 0.55f * fresh), dotGlowPaint)
+                    }
+                    // Crisp luminous dot core
+                    dotCorePaint.alpha = (40 + b * 215f).toInt().coerceIn(0, 255)
+                    canvas.drawCircle(x, y, baseRadius * (0.95f + 0.42f * fresh), dotCorePaint)
+                }
+            }
         }
     }
 }
