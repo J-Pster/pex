@@ -452,102 +452,134 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             else -> R.string.home_tile_bubble_tap_pause
                         })
 
-                        // 2-Column Tactile Hex Bento Control Deck (original Hex console layout)
+                        // V3 Hardware Keycaps + Built-in Local / PC GPU Rocker
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            // Left Bento Tile: Floating Bubble Master Switch
-                            Column(
+                            // Left Hardware Keycap: BUBBLE Master Switch
+                            Box(
                                 Modifier.weight(1f)
-                                    .height(148.dp)
+                                    .height(166.dp)
                                     .clip(RoundedCornerShape(18.dp))
-                                    .background(colorResource(if (bubbleLive) R.color.ink else R.color.sheet))
-                                    .clickable(role = Role.Button) {
-                                        when {
-                                            !setup.mic -> setupPage(1)
-                                            !setup.bubble -> BubbleStatus.openAccessibilitySettings(context)
-                                            else -> bubblePrefs.paused = !bubblePaused
-                                        }
-                                    }
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.SpaceBetween
+                                    .background(colorResource(if (bubbleLive) R.color.quiet else R.color.rule).copy(alpha = 0.45f))
+                                    .padding(bottom = 3.dp)
                             ) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Image(
-                                        painterResource(R.drawable.hex_mark),
-                                        null,
-                                        Modifier.size(22.dp),
-                                        colorFilter = ColorFilter.tint(colorResource(if (bubbleLive) R.color.page else R.color.ink))
-                                    )
-                                    Box(Modifier.size(9.dp).clip(CircleShape).background(bubbleDot))
-                                }
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Label(stringResource(R.string.home_tile_bubble), size = 12,
-                                        inverted = bubbleLive, muted = !bubbleLive)
-                                    Label(bubbleStateLabel, size = 20, weight = FontWeight.SemiBold, inverted = bubbleLive)
-                                    Label(bubbleHint, size = 12,
-                                        inverted = bubbleLive, muted = !bubbleLive)
+                                Column(
+                                    Modifier.fillMaxSize()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(colorResource(if (bubbleLive) R.color.ink else R.color.sheet))
+                                        .border(1.dp, colorResource(R.color.rule).copy(alpha = if (bubbleLive) 0.25f else 0.7f), RoundedCornerShape(18.dp))
+                                        .clickable(role = Role.Button) {
+                                            when {
+                                                !setup.mic -> setupPage(1)
+                                                !setup.bubble -> BubbleStatus.openAccessibilitySettings(context)
+                                                else -> bubblePrefs.paused = !bubblePaused
+                                            }
+                                        }
+                                        .padding(15.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Label("BUBBLE", size = 11, weight = FontWeight.SemiBold,
+                                            inverted = bubbleLive, muted = !bubbleLive)
+                                        Box(Modifier.size(10.dp).clip(CircleShape).background(bubbleDot))
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Label(bubbleStateLabel, size = 20, weight = FontWeight.SemiBold, inverted = bubbleLive)
+                                        Label(bubbleHint, size = 12,
+                                            inverted = bubbleLive, muted = !bubbleLive)
+                                    }
                                 }
                             }
 
-                            // Right Bento Tile: Connection-Guarded Engine Switcher (PC GPU <-> On-Device)
+                            // Right Hardware Keycap: Engine with Built-in Local | PC GPU Rocker
                             val pcGpuConnected = pcGpuHealth is BridgeHealth.Ok
-                            val pcGpuConfigured = speech.remoteBridgeUrl.isNotBlank()
                             val activeLocalName = when {
                                 localModel == LocalWhisperModel.ParakeetV3 && parakeetV3 == ModelStore.State.Ready -> "Parakeet v3"
                                 localModel == LocalWhisperModel.LargeV3Turbo && largeTurbo == ModelStore.State.Ready -> "Large-v3-Turbo"
                                 model == ModelStore.State.Ready -> "Whisper Small"
                                 else -> "Built-in Tiny"
                             }
-                            val usingPcGpuNow = remoteBridgeEnabled && pcGpuConnected
-                            val engineTitle = stringResource(if (usingPcGpuNow) R.string.home_engine_gpu else R.string.home_engine_local)
-                            val engineSub = when {
-                                usingPcGpuNow -> (pcGpuHealth as? BridgeHealth.Ok)?.detail ?: "PC GPU"
-                                !pcGpuConfigured -> stringResource(R.string.pc_gpu_tile_connect)
-                                pcGpuChecking -> stringResource(R.string.pc_gpu_status_checking)
-                                !pcGpuConnected -> stringResource(R.string.pc_gpu_tile_offline)
-                                else -> activeLocalName
-                            }
-                            val engineDot = when {
-                                usingPcGpuNow -> Color(0xFF2E9E5B)
-                                pcGpuConfigured && !pcGpuConnected && !pcGpuChecking -> Color(0xFFD99B26)
-                                else -> null
-                            }
-                            Column(
+                            Box(
                                 Modifier.weight(1f)
-                                    .height(148.dp)
+                                    .height(166.dp)
                                     .clip(RoundedCornerShape(18.dp))
-                                    .background(colorResource(R.color.sheet))
-                                    .clickable(role = Role.Button) {
-                                        if (pcGpuConnected) {
-                                            speech.remoteBridgeEnabled = !remoteBridgeEnabled
-                                        } else {
-                                            pcGpuParent = Page.Home
-                                            open(Page.PcGpu)
-                                        }
-                                    }
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.SpaceBetween
+                                    .background(colorResource(R.color.rule).copy(alpha = 0.45f))
+                                    .padding(bottom = 3.dp)
                             ) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Label(stringResource(R.string.home_tile_engine), size = 12, muted = true, weight = FontWeight.Medium)
-                                        if (engineDot != null) {
-                                            Box(Modifier.size(7.dp).clip(CircleShape).background(engineDot))
+                                Column(
+                                    Modifier.fillMaxSize()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(colorResource(R.color.sheet))
+                                        .border(1.dp, colorResource(R.color.rule).copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                                        .padding(13.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    // Built-in 2-way rocker: Local | PC GPU
+                                    Row(
+                                        Modifier.fillMaxWidth()
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(colorResource(R.color.page))
+                                            .padding(2.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        listOf(false to "Local", true to stringResource(R.string.home_engine_gpu)).forEach { (isGpu, label) ->
+                                            val activeSeg = remoteBridgeEnabled == isGpu
+                                            Box(
+                                                Modifier.weight(1f)
+                                                    .height(28.dp)
+                                                    .clip(RoundedCornerShape(7.dp))
+                                                    .background(if (activeSeg) colorResource(R.color.ink) else Color.Transparent)
+                                                    .clickable(role = Role.Button) {
+                                                        speech.remoteBridgeEnabled = isGpu
+                                                        if (isGpu && speech.remoteBridgeUrl.isNotBlank()) probePcGpu()
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Label(label, size = 11, weight = FontWeight.SemiBold,
+                                                    inverted = activeSeg, muted = !activeSeg)
+                                            }
                                         }
                                     }
-                                    Box(
-                                        Modifier.clip(RoundedCornerShape(6.dp))
-                                            .background(colorResource(R.color.page))
-                                            .clickable(role = Role.Button) { pcGpuParent = Page.Home; open(Page.PcGpu) }
-                                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                                    ) {
-                                        Label("›", size = 15, weight = FontWeight.SemiBold)
+
+                                    if (!remoteBridgeEnabled) {
+                                        Column(
+                                            Modifier.fillMaxWidth().clickable(role = Role.Button) { open(Page.Dictation) },
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Label(stringResource(R.string.home_engine_local), size = 19, weight = FontWeight.SemiBold)
+                                            Label(activeLocalName, size = 12, muted = true)
+                                        }
+                                    } else {
+                                        val ledColor = when {
+                                            pcGpuConnected -> Color(0xFF2E9E5B)
+                                            pcGpuChecking -> Color(0xFFD99B26)
+                                            else -> Color(0xFFD99B26)
+                                        }
+                                        val gpuSub = when {
+                                            pcGpuConnected -> (pcGpuHealth as? BridgeHealth.Ok)?.detail ?: "Connected"
+                                            pcGpuChecking -> stringResource(R.string.pc_gpu_status_checking)
+                                            speech.remoteBridgeUrl.isBlank() -> "Off · Not set"
+                                            else -> "Off · Offline"
+                                        }
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                                Box(Modifier.size(9.dp).clip(CircleShape).background(ledColor))
+                                                Label(stringResource(R.string.home_engine_gpu), size = 19, weight = FontWeight.SemiBold)
+                                            }
+                                            Label(gpuSub, size = 11.5.toInt(), muted = true)
+                                            if (!pcGpuConnected) {
+                                                Box(
+                                                    Modifier.padding(top = 2.dp)
+                                                        .clip(RoundedCornerShape(7.dp))
+                                                        .background(colorResource(R.color.ink))
+                                                        .clickable(role = Role.Button) { pcGpuParent = Page.Home; open(Page.PcGpu) }
+                                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                                ) {
+                                                    Label("Connect ›", size = 11, weight = FontWeight.SemiBold, inverted = true)
+                                                }
+                                            }
+                                        }
                                     }
-                                }
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Label(engineTitle, size = 20, weight = FontWeight.SemiBold)
-                                    Label(engineSub, size = 12, muted = true)
                                 }
                             }
                         }
@@ -1007,31 +1039,19 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                         }
 
                         Card {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Label(stringResource(R.string.bridge_url_label), size = 13, muted = true)
-                                BasicTextField(
+                            Column(Modifier.fillMaxWidth().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                HexFormField(
+                                    label = stringResource(R.string.bridge_url_label),
                                     value = bridgeUrlDraft,
-                                    onValueChange = { bridgeUrlDraft = it; speech.remoteBridgeUrl = it; pcGpuUrlError = false },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 15.sp),
-                                    cursorBrush = SolidColor(ink),
-                                    decorationBox = { field ->
-                                        Box { if (bridgeUrlDraft.isEmpty()) Label(stringResource(R.string.bridge_url_hint), muted = true, size = 15); field() }
-                                    }
+                                    placeholder = stringResource(R.string.bridge_url_hint),
+                                    onValueChange = { bridgeUrlDraft = it; speech.remoteBridgeUrl = it; pcGpuUrlError = false }
                                 )
-                                Label(stringResource(R.string.bridge_token_label), size = 13, muted = true)
-                                BasicTextField(
+                                HexFormField(
+                                    label = stringResource(R.string.bridge_token_label),
                                     value = bridgeTokenDraft,
-                                    onValueChange = { bridgeTokenDraft = it; speech.remoteBridgeToken = it },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 15.sp),
-                                    cursorBrush = SolidColor(ink),
-                                    decorationBox = { field ->
-                                        Box { if (bridgeTokenDraft.isEmpty()) Label(stringResource(R.string.bridge_token_hint), muted = true, size = 15); field() }
-                                    }
+                                    placeholder = stringResource(R.string.bridge_token_hint),
+                                    onValueChange = { bridgeTokenDraft = it; speech.remoteBridgeToken = it }
                                 )
                             }
                             Rule()
@@ -1061,19 +1081,12 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             )
                             if (remoteFallback == RemoteFallback.ElevenLabs) {
                                 Rule()
-                                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Label(stringResource(R.string.bridge_elevenlabs_key_label), size = 13, muted = true)
-                                    BasicTextField(
+                                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                                    HexFormField(
+                                        label = stringResource(R.string.bridge_elevenlabs_key_label),
                                         value = elevenLabsKeyDraft,
-                                        onValueChange = { elevenLabsKeyDraft = it; speech.elevenLabsApiKey = it },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 15.sp),
-                                        cursorBrush = SolidColor(ink),
-                                        decorationBox = { field ->
-                                            Box { if (elevenLabsKeyDraft.isEmpty()) Label(stringResource(R.string.bridge_elevenlabs_key_hint), muted = true, size = 15); field() }
-                                        }
+                                        placeholder = stringResource(R.string.bridge_elevenlabs_key_hint),
+                                        onValueChange = { elevenLabsKeyDraft = it; speech.elevenLabsApiKey = it }
                                     )
                                 }
                             }
@@ -1587,6 +1600,50 @@ private fun reflow(lines: List<String>) = buildString {
 }
 @Composable internal fun Card(mod: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(mod.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colorResource(R.color.sheet)), content = content)
+}
+
+@Composable
+private fun HexFormField(
+    label: String,
+    value: String,
+    placeholder: String,
+    onValueChange: (String) -> Unit
+) {
+    val ink = colorResource(R.color.ink)
+    val quiet = colorResource(R.color.quiet)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Label(label, size = 13, weight = FontWeight.SemiBold)
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colorResource(R.color.page))
+                .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            textStyle = TextStyle(color = ink, fontFamily = FontFamily.Monospace, fontSize = 14.5.sp),
+            cursorBrush = SolidColor(ink),
+            decorationBox = { field ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) {
+                        BasicText(
+                            placeholder,
+                            style = TextStyle(
+                                color = quiet.copy(alpha = 0.55f),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 14.5.sp
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    field()
+                }
+            }
+        )
+    }
 }
 
 @Composable
