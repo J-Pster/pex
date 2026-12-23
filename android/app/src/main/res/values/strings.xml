@@ -687,4 +687,34 @@
     <string name="history_empty_pc">No PC dictations found.</string>
     <string name="history_pc_not_paired">Connect PC GPU to see desktop dictations here.</string>
     <string name="history_pc_offline">PC offline — showing phone history only (%1$s)</string>
+
+    <!-- Post-processing & custom rules -->
+    <string name="post_processing_title">Post-processing &amp; Rules</string>
+    <string name="post_processing_note">Cleanup, fillers, regex rules &amp; PC sync</string>
+    <string name="section_post_sync">Sync from PC</string>
+    <string name="post_sync_button">Sync PC rules &amp; vocabulary</string>
+    <string name="post_sync_running">Syncing…</string>
+    <string name="post_sync_hint">Copies your Desktop vocabulary and word replacements to this phone.</string>
+    <string name="post_sync_done">Synced %1$d vocabulary terms and %2$d replacements from PC.</string>
+    <string name="section_post_cleanup">Cleanup</string>
+    <string name="post_enable">Enable post-processing</string>
+    <string name="post_enable_detail">Applies cleanup and custom rules after every dictation (on-device and PC GPU)</string>
+    <string name="post_clean_spacing">Clean spacing</string>
+    <string name="post_clean_spacing_detail">Collapse double spaces, trim, and remove spaces before punctuation</string>
+    <string name="post_remove_fillers">Remove filler words</string>
+    <string name="post_remove_fillers_detail">Strip spoken hesitation words while keeping sentence flow</string>
+    <string name="post_fillers_label">Filler words (comma-separated)</string>
+    <string name="post_fillers_hint">um, uh, tipo, né, assim, então</string>
+    <string name="section_post_rules">Custom Regex Rules</string>
+    <string name="post_rule_add">Add rule</string>
+    <string name="post_rule_name_label">Rule name</string>
+    <string name="post_rule_name_hint">Normalize ticket IDs</string>
+    <string name="post_rule_pattern_label">Pattern (Regex)</string>
+    <string name="post_rule_pattern_hint">\\bbid\\s+(\\d+)\\b</string>
+    <string name="post_rule_replacement_label">Replacement</string>
+    <string name="post_rule_replacement_hint">BID-$1</string>
+    <string name="post_rule_remove">Remove</string>
+    <string name="section_post_preview">Live Preview</string>
+    <string name="post_preview_input_label">Sample dictation</string>
+    <string name="post_preview_output_label">Cleaned output</string>
 </resources>

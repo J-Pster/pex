@@ -35,6 +35,18 @@ internal sealed interface DesktopHistoryResult {
     data class Failed(val reason: String) : DesktopHistoryResult
 }
 
+internal data class DesktopReplacement(val heard: String, val write: String)
+
+internal sealed interface DesktopPostProcessingResult {
+    data class Ok(
+        val cleanUpWhatISay: Boolean,
+        val vocabulary: List<String>,
+        val replacements: List<DesktopReplacement>,
+    ) : DesktopPostProcessingResult
+
+    data class Failed(val reason: String) : DesktopPostProcessingResult
+}
+
 /** HTTP client for desktop Hex Tailscale bridge and optional ElevenLabs Scribe v2 fallback.
  * Uses only Android's built-in HttpURLConnection (zero extra dependencies). */
 internal object RemoteSpeechClient {
@@ -258,6 +270,52 @@ internal object RemoteSpeechClient {
             DesktopHistoryResult.Ok(host = host, items = items)
         } catch (e: Exception) {
             DesktopHistoryResult.Failed(e.message ?: "PC unreachable")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun fetchDesktopPostProcessing(baseUrl: String, token: String): DesktopPostProcessingResult {
+        val clean = baseUrl.trim().trimEnd('/')
+        if (!isAllowedBridgeUrl(clean)) {
+            return DesktopPostProcessingResult.Failed("Invalid server URL")
+        }
+        val cleanToken = sanitizeHeaderToken(token)
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("$clean/config/post-processing").openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+                connectTimeout = BRIDGE_CONNECT_TIMEOUT_MS
+                readTimeout = 8_000
+                if (cleanToken.isNotEmpty()) setRequestProperty("Authorization", "Bearer $cleanToken")
+            }
+            val code = conn.responseCode
+            val body = readResponseBody(conn)
+            if (code !in 200..299) {
+                return DesktopPostProcessingResult.Failed(if (code == 401) "Auth token rejected" else "HTTP $code")
+            }
+            val json = JSONObject(body)
+            val cleanUp = json.optBoolean("clean_up_what_i_say", true)
+            val vocabArr = json.optJSONArray("vocabulary") ?: JSONArray()
+            val vocab = buildList(vocabArr.length()) {
+                for (i in 0 until vocabArr.length()) {
+                    val t = vocabArr.optString(i).trim()
+                    if (t.isNotEmpty()) add(t)
+                }
+            }
+            val repArr = json.optJSONArray("replacements") ?: JSONArray()
+            val reps = buildList(repArr.length()) {
+                for (i in 0 until repArr.length()) {
+                    val obj = repArr.optJSONObject(i) ?: continue
+                    val heard = obj.optString("heard").trim()
+                    val write = obj.optString("write").trim()
+                    if (heard.isNotEmpty() && write.isNotEmpty()) add(DesktopReplacement(heard, write))
+                }
+            }
+            DesktopPostProcessingResult.Ok(cleanUpWhatISay = cleanUp, vocabulary = vocab, replacements = reps)
+        } catch (e: Exception) {
+            DesktopPostProcessingResult.Failed(e.message ?: "PC unreachable")
         } finally {
             conn?.disconnect()
         }

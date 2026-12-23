@@ -93,7 +93,7 @@ private enum class Page(val title: Int) {
     Home(R.string.app_name), Dictation(R.string.settings_dictation), PcGpu(R.string.pc_gpu_title), History(R.string.history_title), Keyboard(R.string.settings_keyboard), Privacy(R.string.settings_privacy),
     Labs(R.string.settings_labs),
     Language(R.string.settings_dictation_language), Layout(R.string.settings_keyboard_layout), Height(R.string.settings_keyboard_height),
-    Styles(R.string.settings_style),
+    Styles(R.string.settings_style), PostProcessing(R.string.post_processing_title),
     Policy(R.string.settings_privacy_policy), Licences(R.string.settings_licences), Licence(R.string.settings_licences),
     Feedback(R.string.feedback_send_feedback), Diagnostics(R.string.diagnostics),
     Replacements(R.string.words_replacements), WordsFile(R.string.words_file), KeyColors(R.string.key_color),
@@ -101,7 +101,7 @@ private enum class Page(val title: Int) {
     HardwareShortcuts(R.string.hardware_shortcut);
     val parent get() = when (this) {
         Diagnostics, KeyColors, HoldDelays, Holds, Sounds, HardwareShortcuts -> Labs
-        Language, Styles, Replacements, WordsFile -> Dictation
+        Language, Styles, PostProcessing, Replacements, WordsFile -> Dictation
         Layout, Height -> Keyboard
         Policy, Licences -> Privacy
         Licence -> Licences
@@ -269,6 +269,56 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     var historyLoadingPc by remember { mutableStateOf(false) }
     var historyPcError by remember { mutableStateOf<String?>(null) }
     var copiedHistoryId by remember { mutableStateOf<String?>(null) }
+    var postProcConfig by remember { mutableStateOf(PostProcessingStore.load(context)) }
+    var postFillersDraft by remember { mutableStateOf(postProcConfig.fillerWords.joinToString(", ")) }
+    var postSyncing by remember { mutableStateOf(false) }
+    var postSyncMessage by remember { mutableStateOf<String?>(null) }
+    var newRuleName by remember { mutableStateOf("") }
+    var newRulePattern by remember { mutableStateOf("") }
+    var newRuleReplacement by remember { mutableStateOf("") }
+    var previewInput by remember { mutableStateOf("tipo, vamos ver o bid traço 1.278 , né .") }
+
+    fun updatePostProc(next: PostProcessingConfig) {
+        postProcConfig = next
+        PostProcessingStore.save(context, next)
+    }
+
+    fun syncPostProcessingFromPc() {
+        val url = speech.remoteBridgeUrl.trim()
+        val token = speech.remoteBridgeToken.trim()
+        if (url.isBlank() || token.isBlank() || postSyncing) return
+        postSyncing = true
+        postSyncMessage = null
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread {
+            val res = RemoteSpeechClient.fetchDesktopPostProcessing(url, token)
+            handler.post {
+                postSyncing = false
+                when (res) {
+                    is DesktopPostProcessingResult.Ok -> {
+                        if (res.vocabulary.isNotEmpty()) {
+                            val mergedVocab = (speech.vocabularyTerms + res.vocabulary).distinct()
+                            speech.vocabularyTerms = mergedVocab
+                            vocabularyDraft = mergedVocab.joinToString("\n")
+                            speech.customVocabulary = true
+                        }
+                        if (res.replacements.isNotEmpty()) {
+                            val existingByHeard = speech.wordReplacements.associateBy { it.heard.lowercase() }.toMutableMap()
+                            for (r in res.replacements) {
+                                existingByHeard[r.heard.lowercase()] = WordReplacement(r.heard, r.write)
+                            }
+                            speech.wordReplacements = existingByHeard.values.toList()
+                        }
+                        words.edited()
+                        postSyncMessage = context.getString(R.string.post_sync_done, res.vocabulary.size, res.replacements.size)
+                    }
+                    is DesktopPostProcessingResult.Failed -> {
+                        postSyncMessage = res.reason
+                    }
+                }
+            }
+        }.start()
+    }
 
     fun refreshUnifiedHistory() {
         phoneHistory = DictationHistoryStore.list(context)
@@ -1350,6 +1400,13 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             SectionHeader(stringResource(R.string.section_style_cleanup))
                             Card {
                                 Entry(
+                                    stringResource(R.string.post_processing_title),
+                                    stringResource(R.string.post_processing_note),
+                                    value = if (postProcConfig.enabled) "${postProcConfig.regexRules.count { it.enabled }} rules" else "Off",
+                                    action = { open(Page.PostProcessing) }
+                                )
+                                Rule()
+                                Entry(
                                     stringResource(R.string.settings_style),
                                     value = stringResource(style.label),
                                     action = { open(Page.Styles) }
@@ -1725,6 +1782,175 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                             onValueChange = { elevenLabsKeyDraft = it; speech.elevenLabsApiKey = it },
                                             secret = true
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Page.PostProcessing -> {
+                        val hasPairedPc = speech.remoteBridgeUrl.isNotBlank() && speech.remoteBridgeToken.isNotBlank()
+                        if (hasPairedPc) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SectionHeader(stringResource(R.string.section_post_sync))
+                                Card {
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Label(
+                                            postSyncMessage ?: stringResource(R.string.post_sync_hint),
+                                            size = 13,
+                                            muted = true,
+                                            lines = 3
+                                        )
+                                        PillButton(
+                                            text = stringResource(if (postSyncing) R.string.post_sync_running else R.string.post_sync_button),
+                                            primary = true,
+                                            enabled = !postSyncing,
+                                            mod = Modifier.fillMaxWidth()
+                                        ) { syncPostProcessingFromPc() }
+                                    }
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_post_cleanup))
+                            Card {
+                                Toggle(
+                                    stringResource(R.string.post_enable),
+                                    stringResource(R.string.post_enable_detail),
+                                    postProcConfig.enabled,
+                                    noteLines = 2
+                                ) { on -> updatePostProc(postProcConfig.copy(enabled = on)) }
+                                if (postProcConfig.enabled) {
+                                    Rule()
+                                    Toggle(
+                                        stringResource(R.string.post_clean_spacing),
+                                        stringResource(R.string.post_clean_spacing_detail),
+                                        postProcConfig.cleanSpacing,
+                                        noteLines = 2
+                                    ) { on -> updatePostProc(postProcConfig.copy(cleanSpacing = on)) }
+                                    Rule()
+                                    Toggle(
+                                        stringResource(R.string.post_remove_fillers),
+                                        stringResource(R.string.post_remove_fillers_detail),
+                                        postProcConfig.removeFillers,
+                                        noteLines = 2
+                                    ) { on -> updatePostProc(postProcConfig.copy(removeFillers = on)) }
+                                    if (postProcConfig.removeFillers) {
+                                        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
+                                            HexFormField(
+                                                label = stringResource(R.string.post_fillers_label),
+                                                value = postFillersDraft,
+                                                placeholder = stringResource(R.string.post_fillers_hint),
+                                                onValueChange = { raw ->
+                                                    postFillersDraft = raw
+                                                    val parsed = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                                                    updatePostProc(postProcConfig.copy(fillerWords = parsed))
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_post_rules))
+                            Card {
+                                postProcConfig.regexRules.forEachIndexed { idx, rule ->
+                                    if (idx > 0) Rule()
+                                    Toggle(
+                                        rule.name,
+                                        "${rule.pattern}  →  ${rule.replacement}",
+                                        rule.enabled,
+                                        noteLines = 2
+                                    ) { on ->
+                                        val updated = postProcConfig.regexRules.map {
+                                            if (it.id == rule.id) it.copy(enabled = on) else it
+                                        }
+                                        updatePostProc(postProcConfig.copy(regexRules = updated))
+                                    }
+                                    Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                                        PillButton(
+                                            text = stringResource(R.string.post_rule_remove),
+                                            primary = false
+                                        ) {
+                                            updatePostProc(
+                                                postProcConfig.copy(
+                                                    regexRules = postProcConfig.regexRules.filterNot { it.id == rule.id }
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                                if (postProcConfig.regexRules.isNotEmpty()) Rule()
+                                Column(
+                                    Modifier.fillMaxWidth().padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    HexFormField(
+                                        label = stringResource(R.string.post_rule_name_label),
+                                        value = newRuleName,
+                                        placeholder = stringResource(R.string.post_rule_name_hint),
+                                        onValueChange = { newRuleName = it }
+                                    )
+                                    HexFormField(
+                                        label = stringResource(R.string.post_rule_pattern_label),
+                                        value = newRulePattern,
+                                        placeholder = stringResource(R.string.post_rule_pattern_hint),
+                                        onValueChange = { newRulePattern = it }
+                                    )
+                                    HexFormField(
+                                        label = stringResource(R.string.post_rule_replacement_label),
+                                        value = newRuleReplacement,
+                                        placeholder = stringResource(R.string.post_rule_replacement_hint),
+                                        onValueChange = { newRuleReplacement = it }
+                                    )
+                                    PillButton(
+                                        text = stringResource(R.string.post_rule_add),
+                                        primary = true,
+                                        enabled = newRulePattern.isNotBlank(),
+                                        mod = Modifier.fillMaxWidth()
+                                    ) {
+                                        val created = PostProcessingStore.newRule(newRuleName, newRulePattern, newRuleReplacement)
+                                        updatePostProc(postProcConfig.copy(regexRules = postProcConfig.regexRules + created))
+                                        newRuleName = ""
+                                        newRulePattern = ""
+                                        newRuleReplacement = ""
+                                    }
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_post_preview))
+                            Card {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    HexFormField(
+                                        label = stringResource(R.string.post_preview_input_label),
+                                        value = previewInput,
+                                        placeholder = "tipo, bid 1278  .",
+                                        onValueChange = { previewInput = it }
+                                    )
+                                    val previewOut = remember(previewInput, postProcConfig) {
+                                        PostProcessor.apply(previewInput, postProcConfig)
+                                    }
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(colorResource(R.color.page))
+                                            .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(10.dp))
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Label(stringResource(R.string.post_preview_output_label), size = 11, muted = true)
+                                        Label(previewOut, size = 14, weight = FontWeight.Medium, lines = 4)
                                     }
                                 }
                             }

@@ -60,8 +60,9 @@ internal class LocalSpeech(private val app: Context) : Recognizer {
             when (val primary = RemoteSpeechClient.transcribeHexBridge(wav, options.remoteBridgeUrl, options.remoteBridgeToken, bridgeLang, onConnection)) {
                 is RemoteResult.Text -> {
                     if (abortedJob.get() == job) return Heard(null)
-                    DictationHistoryStore.record(app, primary.text, HistorySource.PhonePcGpu, "PC GPU")
-                    return Heard(primary.text)
+                    val cleaned = PostProcessor.apply(primary.text, PostProcessingStore.load(app))
+                    DictationHistoryStore.record(app, cleaned, HistorySource.PhonePcGpu, "PC GPU")
+                    return Heard(cleaned)
                 }
                 is RemoteResult.Error -> {
                     if (abortedJob.get() == job) return Heard(null)
@@ -70,26 +71,29 @@ internal class LocalSpeech(private val app: Context) : Recognizer {
                         val el = RemoteSpeechClient.transcribeElevenLabs(wav, options.elevenLabsApiKey, fallbackLang, options.recognitionHints, onConnection)
                         if (abortedJob.get() == job) return Heard(null)
                         if (el is RemoteResult.Text) {
-                            DictationHistoryStore.record(app, el.text, HistorySource.PhoneCloud, "ElevenLabs")
-                            return Heard(el.text, BRIDGE_FALLBACK_ELEVENLABS_NOTE)
+                            val cleaned = PostProcessor.apply(el.text, PostProcessingStore.load(app))
+                            DictationHistoryStore.record(app, cleaned, HistorySource.PhoneCloud, "ElevenLabs")
+                            return Heard(cleaned, BRIDGE_FALLBACK_ELEVENLABS_NOTE)
                         }
                     }
                     if (abortedJob.get() == job) return Heard(null)
                     val decoded = SpeechModel.decode(app, pcm, count, options, job)
-                    if (!decoded.text.isNullOrBlank()) {
-                        DictationHistoryStore.record(app, decoded.text, HistorySource.PhoneLocal, options.localModel.name)
+                    val cleaned = decoded.text?.let { PostProcessor.apply(it, PostProcessingStore.load(app)) }
+                    if (!cleaned.isNullOrBlank()) {
+                        DictationHistoryStore.record(app, cleaned, HistorySource.PhoneLocal, options.localModel.name)
                     }
-                    return Heard(decoded.text, BRIDGE_FALLBACK_LOCAL_NOTE,
+                    return Heard(cleaned, BRIDGE_FALLBACK_LOCAL_NOTE,
                         decoded.choice?.takeIf { it.probabilities != null }?.language)
                 }
             }
         }
         if (abortedJob.get() == job) return Heard(null)
         val decoded = SpeechModel.decode(app, pcm, count, options, job)
-        if (!decoded.text.isNullOrBlank()) {
-            DictationHistoryStore.record(app, decoded.text, HistorySource.PhoneLocal, options.localModel.name)
+        val cleaned = decoded.text?.let { PostProcessor.apply(it, PostProcessingStore.load(app)) }
+        if (!cleaned.isNullOrBlank()) {
+            DictationHistoryStore.record(app, cleaned, HistorySource.PhoneLocal, options.localModel.name)
         }
-        return Heard(decoded.text, if (decoded.lowMemory && lowMemoryNoteDue()) LOW_MEMORY_NOTE else null,
+        return Heard(cleaned, if (decoded.lowMemory && lowMemoryNoteDue()) LOW_MEMORY_NOTE else null,
             decoded.choice?.takeIf { it.probabilities != null }?.language)
     }
 

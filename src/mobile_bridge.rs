@@ -866,6 +866,12 @@ fn handle_client(
         handle_history(&mut stream, path, host);
         return;
     }
+    if method == "GET"
+        && (path == "/config/post-processing" || path.starts_with("/config/post-processing?"))
+    {
+        handle_post_processing_config(&mut stream);
+        return;
+    }
 
     let endpoint = match crate::local_api::discover() {
         Ok(crate::local_api::Discovered::Live(ep)) => ep,
@@ -1178,6 +1184,47 @@ fn extract_query_param(path: &str, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+fn handle_post_processing_config(stream: &mut TcpStream) {
+    let settings = match crate::app_settings::AppSettings::read() {
+        Ok(s) => s,
+        Err(err) => {
+            write_json(
+                stream,
+                500,
+                &serde_json::json!({ "error": "settings-read-failed", "detail": err.to_string() })
+                    .to_string(),
+            );
+            return;
+        }
+    };
+    let vocabulary: Vec<String> = settings
+        .vocabulary
+        .iter()
+        .map(|entry| entry.term.trim().to_owned())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let replacements: Vec<serde_json::Value> = settings
+        .dictation_processing
+        .default_mode
+        .replacements
+        .iter()
+        .filter(|r| !r.matched_phrase.trim().is_empty() && !r.output.trim().is_empty())
+        .map(|r| {
+            serde_json::json!({
+                "heard": r.matched_phrase.trim(),
+                "write": r.output.trim(),
+            })
+        })
+        .collect();
+    let out = serde_json::json!({
+        "clean_up_what_i_say": settings.clean_up_what_i_say,
+        "vocabulary": vocabulary,
+        "replacements": replacements,
+    })
+    .to_string();
+    write_json(stream, 200, &out);
 }
 
 fn handle_history(stream: &mut TcpStream, path: &str, host: &str) {
