@@ -7,6 +7,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,8 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
@@ -574,6 +577,60 @@ private fun RowScope.RowTitle(title: String, note: String?, noteLines: Int = 2, 
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Label(title, weight = FontWeight.Medium, lines = titleLines)
         if (note != null) Label(note, size = 13, muted = true, lines = noteLines)
+    }
+}
+
+@Composable
+internal fun IconEntry(
+    iconRes: Int,
+    title: String,
+    note: String? = null,
+    value: String = "›",
+    badgeText: String? = null,
+    badgeTone: BadgeTone = BadgeTone.Neutral,
+    action: () -> Unit
+) {
+    val needsChevron = value.isNotEmpty() && !value.endsWith("›") && !value.endsWith("↗") && !value.endsWith("✓")
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(role = Role.Button, onClick = action)
+            .heightIn(min = 58.dp)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            Modifier.size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colorResource(R.color.page))
+                .border(1.dp, colorResource(R.color.rule).copy(alpha = 0.7f), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painterResource(iconRes),
+                null,
+                Modifier.size(18.dp),
+                colorFilter = ColorFilter.tint(colorResource(R.color.ink))
+            )
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Label(title, weight = FontWeight.SemiBold, size = 15, lines = 1)
+            if (note != null) Label(note, size = 12, muted = true, lines = 2)
+        }
+        if (badgeText != null) {
+            StatusBadge(badgeText, badgeTone)
+        }
+        if (value.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (value != "›" || badgeText == null) {
+                    Label(value, muted = true, size = if (value == "›") 22 else 13)
+                }
+                if (needsChevron) Label("›", muted = true, size = 20)
+            }
+        }
+        if (badgeText != null && value == "›") {
+            Label("›", muted = true, size = 22)
+        }
     }
 }
 

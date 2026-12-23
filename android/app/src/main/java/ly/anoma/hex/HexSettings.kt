@@ -467,6 +467,13 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             else -> R.string.home_tile_bubble_tap_pause
                         })
 
+                        val activeLocalName = when {
+                            localModel == LocalWhisperModel.ParakeetV3 && parakeetV3 == ModelStore.State.Ready -> "Parakeet v3"
+                            localModel == LocalWhisperModel.LargeV3Turbo && largeTurbo == ModelStore.State.Ready -> "Large-v3-Turbo"
+                            model == ModelStore.State.Ready -> "Whisper Small"
+                            else -> "Built-in Tiny"
+                        }
+
                         // V3 Hardware Keycaps + Built-in Local / PC GPU Rocker
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             // Left Hardware Keycap: BUBBLE Master Switch
@@ -508,12 +515,6 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
 
                             // Right Hardware Keycap: Engine with Built-in Local | PC GPU Rocker
                             val pcGpuConnected = pcGpuHealth is BridgeHealth.Ok
-                            val activeLocalName = when {
-                                localModel == LocalWhisperModel.ParakeetV3 && parakeetV3 == ModelStore.State.Ready -> "Parakeet v3"
-                                localModel == LocalWhisperModel.LargeV3Turbo && largeTurbo == ModelStore.State.Ready -> "Large-v3-Turbo"
-                                model == ModelStore.State.Ready -> "Whisper Small"
-                                else -> "Built-in Tiny"
-                            }
                             Box(
                                 Modifier.weight(1f)
                                     .height(166.dp)
@@ -562,7 +563,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
                                             Label(stringResource(R.string.home_engine_local), size = 19, weight = FontWeight.SemiBold)
-                                            Label(activeLocalName, size = 12, muted = true)
+                                            Label("$activeLocalName ›", size = 12, muted = true)
                                         }
                                     } else {
                                         val ledColor = when {
@@ -679,16 +680,35 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             Row(
                                 Modifier.fillMaxWidth()
                                     .clickable(role = Role.Button) { bubbleCustomizeExpanded = !bubbleCustomizeExpanded }
-                                    .heightIn(min = 52.dp)
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    .heightIn(min = 56.dp)
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Label(stringResource(R.string.bubble_custom_section), weight = FontWeight.Medium)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Box(
+                                        Modifier.size(36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(colorResource(R.color.page))
+                                            .border(1.dp, colorResource(R.color.rule).copy(alpha = 0.7f), RoundedCornerShape(10.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Image(
+                                            painterResource(R.drawable.hex_mark),
+                                            null,
+                                            Modifier.size(18.dp),
+                                            colorFilter = ColorFilter.tint(colorResource(R.color.ink))
+                                        )
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Label(stringResource(R.string.bubble_custom_section), size = 15, weight = FontWeight.SemiBold)
+                                        Label(stringResource(R.string.home_nav_bubble_studio_note), size = 12, muted = true)
+                                    }
+                                }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     BasicText(
                                         "${nearestOption.second} · $opacityPct",
-                                        style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colorResource(R.color.quiet))
+                                        style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colorResource(R.color.quiet))
                                     )
                                     Label(if (bubbleCustomizeExpanded) "−" else "+", size = 18, muted = true)
                                 }
@@ -773,23 +793,70 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             }
                         }
 
-                        // Organized Settings Navigation Card
-                        Card {
-                            val pcGpuBadge = when (pcGpuHealth) {
-                                is BridgeHealth.Ok -> if (remoteBridgeEnabled) "On ›" else "Ready ›"
-                                is BridgeHealth.Failed -> "Offline ›"
-                                null -> "›"
+                        // Dedicated Voice & Models Card (Engine on top of PC GPU, clearly separated)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_home_voice_models))
+                            Card {
+                                IconEntry(
+                                    iconRes = R.drawable.ic_cpu,
+                                    title = stringResource(R.string.home_nav_models_server),
+                                    note = stringResource(R.string.home_nav_engine_note),
+                                    value = activeLocalName,
+                                    action = { open(Page.Dictation) }
+                                )
+                                Rule()
+                                val pcBadge = when (pcGpuHealth) {
+                                    is BridgeHealth.Ok -> if (remoteBridgeEnabled) ("On" to BadgeTone.Success) else ("Ready" to BadgeTone.Neutral)
+                                    is BridgeHealth.Failed -> ("Offline" to BadgeTone.Error)
+                                    null -> null
+                                }
+                                IconEntry(
+                                    iconRes = R.drawable.ic_desktop,
+                                    title = stringResource(R.string.pc_gpu_title),
+                                    note = stringResource(R.string.home_nav_pc_gpu_note),
+                                    value = if (pcBadge == null) "Set up" else "›",
+                                    badgeText = pcBadge?.first,
+                                    badgeTone = pcBadge?.second ?: BadgeTone.Neutral,
+                                    action = { pcGpuParent = Page.Home; open(Page.PcGpu) }
+                                )
                             }
-                            Entry(stringResource(R.string.pc_gpu_title), value = pcGpuBadge, action = { pcGpuParent = Page.Home; open(Page.PcGpu) })
-                            Rule(); Entry(stringResource(R.string.home_nav_models_server), action = { open(Page.Dictation) })
-                            Rule(); Entry(stringResource(R.string.settings_keyboard), action = { open(Page.Keyboard) })
-                            Rule(); Entry(stringResource(R.string.settings_privacy), action = { open(Page.Privacy) })
-                            Rule(); Entry(stringResource(R.string.settings_labs), action = { open(Page.Labs) })
                         }
-                        Card {
-                            Entry(stringResource(R.string.home_keyboard_settings), value = "↗", action = systemSettings)
-                            Rule(); Entry(stringResource(R.string.home_run_setup), action = { setupPage(1) })
-                            if (Feedback.available) { Rule(); Entry(stringResource(R.string.feedback_send_feedback), action = ::sendFeedback) }
+
+                        // Separated App & Keyboard Settings Card
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_home_app_keyboard))
+                            Card {
+                                IconEntry(
+                                    iconRes = R.drawable.ic_keyboard,
+                                    title = stringResource(R.string.settings_keyboard),
+                                    note = stringResource(R.string.home_nav_keyboard_note),
+                                    action = { open(Page.Keyboard) }
+                                )
+                                Rule()
+                                IconEntry(
+                                    iconRes = R.drawable.ic_lock,
+                                    title = stringResource(R.string.settings_privacy),
+                                    note = stringResource(R.string.home_nav_privacy_note),
+                                    action = { open(Page.Privacy) }
+                                )
+                                Rule()
+                                IconEntry(
+                                    iconRes = R.drawable.ic_flask,
+                                    title = stringResource(R.string.settings_labs),
+                                    note = stringResource(R.string.home_nav_labs_note),
+                                    action = { open(Page.Labs) }
+                                )
+                            }
+                        }
+
+                        // System & Setup Card
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_home_system))
+                            Card {
+                                Entry(stringResource(R.string.home_keyboard_settings), value = "↗", action = systemSettings)
+                                Rule(); Entry(stringResource(R.string.home_run_setup), action = { setupPage(1) })
+                                if (Feedback.available) { Rule(); Entry(stringResource(R.string.feedback_send_feedback), action = ::sendFeedback) }
+                            }
                         }
                         Updates.SettingsCard()
                     }

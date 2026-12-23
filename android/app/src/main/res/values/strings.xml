@@ -633,4 +633,13 @@
     <string name="section_privacy_guarantee">On-Device Guarantee</string>
     <string name="section_privacy_labs">What Labs Keep</string>
     <string name="section_privacy_legal">Legal</string>
+    <string name="section_home_voice_models">Voice &amp; Models</string>
+    <string name="section_home_app_keyboard">App &amp; Keyboard</string>
+    <string name="section_home_system">System</string>
+    <string name="home_nav_bubble_studio_note">Size, opacity &amp; behavior</string>
+    <string name="home_nav_engine_note">On-device models, language &amp; style</string>
+    <string name="home_nav_pc_gpu_note">Transcribe on your PC over Tailscale</string>
+    <string name="home_nav_keyboard_note">Layout, height &amp; typing</string>
+    <string name="home_nav_privacy_note">100% on-device guarantee</string>
+    <string name="home_nav_labs_note">Experimental features</string>
 </resources>
