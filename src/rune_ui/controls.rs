@@ -81,8 +81,10 @@ pub(super) struct Metrics {
     pub(super) item_h: f32,
     /// Leading row icon size.
     pub(super) icon: f32,
-    /// Leading icon column width (icon + gap) in settings rows and list rows.
+    /// Leading icon column width (bare 16 pt icon + gap) in list rows and tiles.
     pub(super) icon_lead: f32,
+    /// Leading icon column width (32 pt icon well + gap) in settings rows and nested indents.
+    pub(super) icon_well_lead: f32,
     /// Leave the detail this much room to read before growing the list.
     pub(super) reading_w: f32,
     /// Preferred list column width in list + detail panes.
@@ -115,6 +117,7 @@ pub(super) const METRICS: Metrics = Metrics {
     item_h: 52.0,
     icon: 16.0,
     icon_lead: 28.0,
+    icon_well_lead: 44.0,
     reading_w: 320.0,
     list_w: 320.0,
     split_gap: 12.0,
@@ -404,7 +407,7 @@ pub(super) fn described_row(
 /// A row that belongs to the [`icon_row`] above it: its title starts where
 /// that row's title does.
 pub(super) fn nested(row: El) -> El {
-    row.pl(METRICS.row_px + METRICS.icon_lead)
+    row.pl(METRICS.row_px + METRICS.icon_well_lead)
 }
 
 /// A numbered instruction or processing step. Explanations wrap under
@@ -552,12 +555,7 @@ pub(super) fn switch(on: bool) -> Switch {
 }
 
 pub(super) fn disabled_row_switch(p: Paint) -> El {
-    switch(false)
-        .disabled(true)
-        .build(p.k)
-        .key("switch")
-        .focusable(false)
-        .a11y_hidden()
+    p.k.disabled_dim(row_switch(p, false), true)
 }
 
 /// A whole-row switch led by an icon.
@@ -664,14 +662,14 @@ pub(super) fn copy_row_tagged(
         .child(match glyph {
             None => copy,
             Some(glyph) => {
-                let size = tune!(p, row_icon, METRICS.icon);
-                let icon_lead = tune!(p, icon_lead, METRICS.icon_lead).max(size);
+                let well = rows_v2::ROW_ICON_WELL;
+                let icon_lead = tune!(p, icon_lead, METRICS.icon_well_lead).max(well);
                 let lead = row()
                     .key("lead")
                     .w(COPY_MIN_WIDTH + icon_lead)
                     .min_w(COPY_MIN_WIDTH + icon_lead)
                     .grow(1.0)
-                    .gap(icon_lead - size);
+                    .gap(icon_lead - well);
                 lead.items_start()
                     .child(rows_v2::row_icon(p, glyph))
                     .child(copy)
@@ -680,16 +678,33 @@ pub(super) fn copy_row_tagged(
         .child(control)
 }
 
-/// The switch of a row that toggles: the row takes focus and presses, and
-/// the switch shows its state and the focus ring. The row is the switch
-/// assistive technology reads ([`pressable_row`]), so this one stays out of
-/// the tree.
+/// Monochrome Hardware Console pill switch (zero generic blue/purple accent).
+/// The row takes focus and presses; this element is visual-only.
 pub(super) fn row_switch(p: Paint, on: bool) -> El {
-    switch(on)
-        .build(p.k)
-        .key("switch")
-        .focusable(false)
-        .a11y_hidden()
+    let track_fill = if on { p.k.c.bg_contrast } else { p.k.c.bg_base };
+    let track_border = if on { Color::TRANSPARENT } else { p.k.c.border_base };
+    let thumb_fill = if on { p.k.c.icon_contrast } else { p.k.c.text_muted };
+    let track = p.k.focus_ring(
+        row()
+            .key("switch")
+            .w(38.0)
+            .h(22.0)
+            .radius(11.0)
+            .fill(track_fill)
+            .border(p.hair.max(1.0), track_border)
+            .px(3.0)
+            .center_y()
+            .focusable(false)
+            .a11y_hidden(),
+        2.0,
+        2.0,
+    );
+    let thumb = el().w(16.0).h(16.0).radius(8.0).fill(thumb_fill);
+    if on {
+        track.child(rune::spacer()).child(thumb)
+    } else {
+        track.child(thumb).child(rune::spacer())
+    }
 }
 
 /// A whole-row switch: the row presses, the switch shows the state.

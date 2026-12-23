@@ -23,8 +23,83 @@ pub(crate) struct Paint {
     pub(in crate::rune_ui) refined: bool,
 }
 
+fn hex_color(code: &str, fallback: Color) -> Color {
+    rune::color::hex(code).unwrap_or(fallback)
+}
+
 fn window_kit(dark: bool, refined: bool) -> Kit {
     let mut kit = rune_theme_opencode::kit(dark).clone();
+    // Apply Hex Hardware Console tokens (cool-neutral monochrome + semantic LEDs only,
+    // matching android/DESIGN.md across desktop and mobile).
+    if dark {
+        let ground = hex_color("#111316", kit.c.bg_base);
+        let sheet = hex_color("#1B1E24", kit.c.layer_01);
+        let raised = hex_color("#23272F", kit.c.layer_02);
+        let ink = hex_color("#F5F6F7", kit.c.text_base);
+        let quiet = hex_color("#AEB3BC", kit.c.text_muted);
+        let faint = hex_color("#767D89", kit.c.text_faint);
+        let rule_muted = hex_color("#2E333B", kit.c.border_muted);
+        let rule = hex_color("#343940", kit.c.border_base);
+        let rule_strong = hex_color("#484F5A", kit.c.border_strong);
+
+        kit.c.bg_base = ground;
+        kit.c.bg_deep = ground;
+        kit.c.layer_01 = sheet;
+        kit.c.layer_02 = raised;
+        kit.c.surface_raised_base = sheet;
+        kit.c.surface_raised = raised;
+        kit.c.text_base = ink;
+        kit.c.text_strong = ink;
+        kit.c.text_muted = quiet;
+        kit.c.text_faint = faint;
+        kit.c.text_accent = ink;
+        kit.c.icon_accent = ink;
+        kit.c.icon_muted = quiet;
+        kit.c.bg_accent = ink;
+        kit.c.bg_contrast = ink;
+        kit.c.text_contrast = ground;
+        kit.c.icon_contrast = ground;
+        kit.c.border_muted = rule_muted;
+        kit.c.border_base = rule;
+        kit.c.border_strong = rule_strong;
+        kit.c.border_focus = ink;
+    } else {
+        let ground = hex_color("#FAFBFC", kit.c.bg_base);
+        let sheet = hex_color("#F0F2F5", kit.c.layer_01);
+        let raised = hex_color("#E5E8EC", kit.c.layer_02);
+        let ink = hex_color("#191C20", kit.c.text_base);
+        let quiet = hex_color("#575E68", kit.c.text_muted);
+        let faint = hex_color("#7B838E", kit.c.text_faint);
+        let rule_muted = hex_color("#D9DDE2", kit.c.border_muted);
+        let rule = hex_color("#CED3DA", kit.c.border_base);
+        let rule_strong = hex_color("#B7BDC6", kit.c.border_strong);
+
+        kit.c.bg_base = ground;
+        kit.c.bg_deep = ground;
+        kit.c.layer_01 = sheet;
+        kit.c.layer_02 = raised;
+        kit.c.surface_raised_base = sheet;
+        kit.c.surface_raised = raised;
+        kit.c.text_base = ink;
+        kit.c.text_strong = ink;
+        kit.c.text_muted = quiet;
+        kit.c.text_faint = faint;
+        kit.c.text_accent = ink;
+        kit.c.icon_accent = ink;
+        kit.c.icon_muted = quiet;
+        kit.c.bg_accent = ink;
+        kit.c.bg_contrast = ink;
+        kit.c.text_contrast = ground;
+        kit.c.icon_contrast = ground;
+        kit.c.border_muted = rule_muted;
+        kit.c.border_base = rule;
+        kit.c.border_strong = rule_strong;
+        kit.c.border_focus = ink;
+    }
+    kit.c.success.fg = hex_color("#2E9E5B", kit.c.success.fg);
+    kit.c.warning.fg = hex_color("#D99B26", kit.c.warning.fg);
+    kit.c.danger.fg = hex_color("#D94B4B", kit.c.danger.fg);
+
     kit.metrics.segmented = Some(rune_kit::SegmentedMetrics {
         inset: kit.radius.md - kit.radius.sm,
         gap: 2.0,
