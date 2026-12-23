@@ -8,9 +8,9 @@ internal class BubblePreferences(context: Context) {
         const val PREFS_NAME = "bubble"
         val SCALE_OPTIONS = listOf(0.70f, 0.85f, 1.00f, 1.15f)
         const val DEFAULT_SCALE = 0.85f
-        const val MIN_OPACITY = 0.45f
+        const val MIN_OPACITY = 0.30f
         const val MAX_OPACITY = 1.00f
-        const val DEFAULT_OPACITY = 0.92f
+        const val DEFAULT_OPACITY = 0.50f
     }
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

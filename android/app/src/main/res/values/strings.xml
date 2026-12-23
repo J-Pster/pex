@@ -80,7 +80,7 @@
     <string name="home_run_setup">Run setup again</string>
 
     <!-- Settings -->
-    <string name="settings_dictation">Dictation</string>
+    <string name="settings_dictation">Engine</string>
     <string name="settings_keyboard">Keyboard</string>
     <string name="settings_privacy">Privacy</string>
     <string name="settings_style">Style</string>
@@ -569,11 +569,11 @@
     <string name="home_engine_local_ready">Local · %1$s</string>
     <string name="home_engine_backup_local">Backup: Local</string>
     <string name="home_engine_backup_elevenlabs">Backup: ElevenLabs</string>
-    <string name="home_engine_configure">Server &amp; Models</string>
+    <string name="home_engine_configure">Engine</string>
     <string name="home_playground_idle">Tap to test dictation</string>
     <string name="home_playground_listening">Listening… tap to stop</string>
     <string name="home_playground_transcribing">Transcribing…</string>
-    <string name="home_nav_models_server">Models &amp; Server</string>
+    <string name="home_nav_models_server">Engine</string>
     <string name="bubble_custom_section">Bubble Studio</string>
     <string name="bubble_custom_size">Size</string>
     <string name="bubble_custom_opacity">Idle opacity</string>
