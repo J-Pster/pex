@@ -667,4 +667,24 @@
     <string name="pc_gpu_test_failed">Test failed · %1$s</string>
     <string name="pc_gpu_edit_server">Edit</string>
     <string name="pc_gpu_hide_server">Hide</string>
+
+    <!-- Unified dictation history (Phone + PC) -->
+    <string name="history_title">History</string>
+    <string name="home_nav_history_note">Phone &amp; PC dictations</string>
+    <string name="history_filter_all">All</string>
+    <string name="history_filter_phone">Phone</string>
+    <string name="history_filter_pc">PC</string>
+    <string name="history_source_phone">Phone</string>
+    <string name="history_source_phone_gpu">Phone · PC GPU</string>
+    <string name="history_source_phone_cloud">Phone · Cloud</string>
+    <string name="history_source_pc">PC</string>
+    <string name="history_refresh">Refresh</string>
+    <string name="history_refreshing">Syncing…</string>
+    <string name="history_clear_phone">Clear phone</string>
+    <string name="history_copied">Copied</string>
+    <string name="history_empty_all">No dictations yet. Talk with the bubble, keyboard, or your PC.</string>
+    <string name="history_empty_phone">No phone dictations yet.</string>
+    <string name="history_empty_pc">No PC dictations found.</string>
+    <string name="history_pc_not_paired">Connect PC GPU to see desktop dictations here.</string>
+    <string name="history_pc_offline">PC offline — showing phone history only (%1$s)</string>
 </resources>
