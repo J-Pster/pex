@@ -269,6 +269,13 @@ fn generate_pair_id_and_code() -> Result<(String, String)> {
 }
 
 fn notify_desktop_pair_request(device_name: &str, code: &str) {
+    #[cfg(test)]
+    {
+        let _ = (device_name, code);
+        return;
+    }
+    #[cfg(not(test))]
+    {
     let title = format!("PEX Mobile pairing · {code}");
     let body = format!("{device_name} wants to connect. Open Hex → Mobile to approve.");
     let _ = thread::Builder::new()
@@ -295,6 +302,7 @@ fn notify_desktop_pair_request(device_name: &str, code: &str) {
                 let _ = (title, body);
             }
         });
+    }
 }
 
 fn status_cell() -> &'static Mutex<BridgeRuntimeStatus> {
