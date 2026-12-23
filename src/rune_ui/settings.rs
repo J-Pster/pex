@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use rune::{Edge, El, Key, KeyEvent, Transition, Tx, col, row, spacer, text};
 
 use super::controls::{
-    ButtonKind, Choice, DESCRIPTION, KEY_GAP, KeySize, METRICS, Paint, keycap, note, pulsing_dot,
+    ButtonKind, Choice, DESCRIPTION, KEY_GAP, KeySize, Paint, keycap, note, pulsing_dot,
     section, setting_row, status_dot,
 };
 use super::host;
@@ -690,28 +690,49 @@ pub(super) fn listener_card(ui: &Ui, p: Paint) -> (String, El) {
             |ui: &mut Ui, _| ui.send(Request::Desktop(DesktopAction::StartListening)),
         )
     };
-    let summary = row()
+    let model = transcription_models::definition(ui.settings.transcription.model);
+    let lang_label = engine_language_label(&model, &ui.settings.transcription.language);
+    let led_color = if no_model {
+        p.danger()
+    } else if running {
+        p.success()
+    } else {
+        p.warning()
+    };
+    let kicker_style = rune::TextStyle::new(11.0, 600.0).lh(14.0).tracking(0.8);
+    let hero_title_style = rune::TextStyle::new(18.0, 600.0).lh(22.0);
+    let badge_style = p.tabular(rune::TextStyle::new(11.0, 600.0).lh(14.0));
+
+    let left_card = col()
         .key("listener")
-        .min_h(METRICS.row_h_described)
-        .px(METRICS.row_px)
-        .py(8.0)
+        .grow(1.0)
+        .shrink()
+        .min_w(220.0)
+        .fill(p.k.c.layer_01)
+        .radius(14.0)
+        .border(p.hair.max(1.0), p.k.c.border_muted)
+        .padding(16.0)
         .gap(12.0)
-        .center_y()
-        .child(status_dot(if running && !no_model {
-            p.success()
-        } else {
-            p.muted()
-        }))
+        .child(
+            row()
+                .key("dictation-kicker")
+                .center_y()
+                .child(
+                    text(tr("Dictation").to_uppercase())
+                        .font(kicker_style)
+                        .color(p.muted()),
+                )
+                .child(spacer())
+                .child(status_dot(led_color)),
+        )
         .child(
             col()
                 .key("copy")
-                .grow(1.0)
-                .shrink()
-                .gap(2.0)
+                .gap(4.0)
                 .child(
                     text(status)
                         .key("status")
-                        .font(p.k.ty.ui_medium)
+                        .font(hero_title_style)
                         .color(p.text()),
                 )
                 .child(
@@ -729,12 +750,94 @@ pub(super) fn listener_card(ui: &Ui, p: Paint) -> (String, El) {
                         .wrap()
                 })),
         )
-        .child(action);
-    let mut rows = vec![summary];
+        .child(
+            row()
+                .key("listener-actions")
+                .center_y()
+                .gap(8.0)
+                .child(action)
+                .child(spacer()),
+        );
+
+    let right_card = col()
+        .key("hero-engine")
+        .grow(1.0)
+        .shrink()
+        .min_w(220.0)
+        .fill(p.k.c.layer_01)
+        .radius(14.0)
+        .border(p.hair.max(1.0), p.k.c.border_muted)
+        .padding(16.0)
+        .gap(12.0)
+        .child(
+            row()
+                .key("engine-kicker")
+                .center_y()
+                .child(
+                    text(tr("Engine").to_uppercase())
+                        .font(kicker_style)
+                        .color(p.muted()),
+                )
+                .child(spacer())
+                .child(
+                    rune::el()
+                        .radius(7.0)
+                        .fill(p.k.c.bg_base)
+                        .border(p.hair.max(1.0), p.k.c.border_muted)
+                        .px(8.0)
+                        .py(3.0)
+                        .child(text(model.realtime).font(badge_style).color(p.muted())),
+                ),
+        )
+        .child(
+            col()
+                .key("engine-copy")
+                .gap(4.0)
+                .child(
+                    text(model.name.as_ref())
+                        .font(hero_title_style)
+                        .color(p.text())
+                        .wrap(),
+                )
+                .child(
+                    text(format!("{} · {}", lang_label, model.size_label()))
+                        .font(DESCRIPTION)
+                        .color(p.muted())
+                        .wrap(),
+                ),
+        )
+        .child(
+            row()
+                .key("engine-actions")
+                .center_y()
+                .child(row_button(
+                    p,
+                    "hero-change-model",
+                    tr("Change model"),
+                    ButtonKind::Secondary,
+                    |ui: &mut Ui, _| super::picker::open(ui),
+                ))
+                .child(spacer()),
+        );
+
+    let deck = row()
+        .key("hero-deck")
+        .gap(12.0)
+        .items_stretch()
+        .flex_wrap()
+        .child(left_card)
+        .child(right_card);
+
+    let mut stack = col().key("listening").gap(10.0).child(deck);
     if let Some(error) = error {
-        rows.extend(error_notes(p, &error));
+        stack = stack.child(section(
+            p,
+            "listening-error",
+            tr("Status"),
+            Vec::from(error_notes(p, &error)),
+        ));
     }
-    (search, section(p, "listening", tr("Status"), rows))
+    (search, stack)
 }
 
 /// The desktop kept `target`'s shortcut for itself: the note under its row.
@@ -1361,6 +1464,20 @@ mod section_key_tests {
 #[path = "settings_microphone_key_tests.rs"]
 mod microphone_key_tests;
 
+fn engine_language_label<'a>(
+    model: &transcription_models::ModelDefinition,
+    configured_language: &'a str,
+) -> &'a str {
+    let effective_language = model.language_for(configured_language);
+    if effective_language == transcription_models::AUTO_LANGUAGE
+        || (!model.accepts_language_hint && model.supports_language_detection)
+    {
+        tr("Auto-detect")
+    } else {
+        tr(transcription_models::language_name(effective_language))
+    }
+}
+
 /// Plain ⌫ while recording turns an optional shortcut off; a required one
 /// ignores it, and ⌫ with a modifier records like any key.
 #[cfg(test)]
@@ -1466,6 +1583,48 @@ mod erase_tests {
             Ok(erase(HotkeyModifiers::default())),
         );
         assert_eq!(ui.settings.meetings.hotkey, None);
+    }
+}
+
+#[cfg(test)]
+mod engine_language_label_tests {
+    use super::*;
+    use crate::transcription::models::TranscriptionModelId;
+
+    #[test]
+    fn single_language_model_without_hint_shows_its_fixed_language() {
+        let model = transcription_models::definition(TranscriptionModelId::GigaAmV3);
+        assert!(!model.accepts_language_hint);
+        assert!(!model.supports_language_detection);
+        assert_eq!(engine_language_label(&model, "ru"), tr("Russian"));
+        assert_eq!(
+            engine_language_label(&model, transcription_models::AUTO_LANGUAGE),
+            tr("Russian")
+        );
+    }
+
+    #[test]
+    fn auto_detecting_model_without_hint_shows_auto_detect() {
+        let model = transcription_models::definition(TranscriptionModelId::ParakeetV3);
+        assert!(!model.accepts_language_hint);
+        assert!(model.supports_language_detection);
+        assert_eq!(engine_language_label(&model, "en"), tr("Auto-detect"));
+        assert_eq!(
+            engine_language_label(&model, transcription_models::AUTO_LANGUAGE),
+            tr("Auto-detect")
+        );
+    }
+
+    #[test]
+    fn hint_accepting_model_respects_auto_and_selected_language() {
+        let model = transcription_models::definition(TranscriptionModelId::WhisperLargeV3Turbo);
+        assert!(model.accepts_language_hint);
+        assert!(model.supports_language_detection);
+        assert_eq!(
+            engine_language_label(&model, transcription_models::AUTO_LANGUAGE),
+            tr("Auto-detect")
+        );
+        assert_eq!(engine_language_label(&model, "pt"), tr("Portuguese"));
     }
 }
 

@@ -480,13 +480,23 @@ fn footer(ui: &Ui, p: Paint, cx: &Cx<Ui>) -> El {
             Some(status_line(tr("Updated by your package manager")))
         }
         Some(DesktopUpdateStatus::PackageUpdate { command }) => Some(
-            text(command.clone())
+            col()
                 .key("update-command")
-                .font(p.k.ty.small)
-                .color(p.muted())
-                .wrap()
-                .px(sidebar_v2::INSET)
-                .py(2.0),
+                .w_full()
+                .shrink()
+                .clip_soft(0.0)
+                .fill(p.k.c.layer_01)
+                .radius(8.0)
+                .border(p.hair.max(1.0), p.k.c.border_muted)
+                .px(8.0)
+                .py(6.0)
+                .mt(4.0)
+                .child(
+                    text(command.clone())
+                        .font(p.k.ty.small)
+                        .color(p.muted())
+                        .wrap(),
+                ),
         ),
     };
     let version = match build {

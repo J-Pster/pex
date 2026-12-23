@@ -24,9 +24,9 @@ pub(super) fn described_copy(p: Paint, copy: impl Into<String>, color: rune::Col
 /// 15 pt style.
 pub(in crate::rune_ui) const VIEW_TITLE: TextStyle = TextStyle::new(15.0, 610.0).lh(20.0);
 
-/// A section heading's type: 13 pt at 530.
-pub(super) fn heading_font(p: Paint) -> TextStyle {
-    p.k.ty.ui_medium.lh(16.0)
+/// A section heading's type: tracked uppercase 11 pt kicker matching Android's SectionHeader.
+pub(super) fn heading_font(_p: Paint) -> TextStyle {
+    TextStyle::new(11.0, 600.0).lh(14.0).tracking(0.8)
 }
 
 impl Paint {
@@ -36,13 +36,13 @@ impl Paint {
     }
 
     pub(super) fn heading_inset(self) -> f32 {
-        tune!(self, heading_pad, 0.0)
+        tune!(self, heading_pad, 4.0)
     }
 
     /// A section label: above its card, on the page's text edge. Screen
     /// readers move between sections by it.
     pub(in crate::rune_ui) fn section_label(self, title: &str) -> El {
-        let label = text(title);
+        let label = text(title.to_uppercase());
         #[cfg(hex_live_knobs)]
         let label = label.data(super::super::knobs::Part::Heading);
         label
@@ -126,23 +126,29 @@ pub(super) fn label_gap(_p: Paint) -> f32 {
     tune!(_p, label_gap, 12.0)
 }
 
-/// The group surface: a pale fill on the larger corner with a half-point ring.
+/// The group surface: Hardware Console card with 14 pt corner and crisp 1 px hairline border.
 pub(super) fn group_surface(p: Paint, key: &str) -> El {
     col()
         .key(key)
         .fill(tune!(p, group_fill, surface, p.k.c.layer_01))
-        .radius(tune!(p, group_radius, corner, p.k.radius.xl))
-        .border(p.hair.max(0.5), p.k.c.border_muted)
+        .radius(tune!(p, group_radius, corner, 14.0))
+        .border(p.hair.max(1.0), p.k.c.border_muted)
 }
 
-/// A row's icon, level with its title's first line, below the copy's top
-/// padding, so a description or a wrapped title hangs under it.
+/// Width and height of the rounded-square icon well in settings rows.
+pub(super) const ROW_ICON_WELL: f32 = 32.0;
+
+/// A row's icon inside a 32x32 rounded-square bordered icon well matching Android IconEntry.
 pub(super) fn row_icon(p: Paint, glyph: &'static rune::Icon) -> El {
-    let (_, copy_top, _, _) = ROW_SPACING;
     let size = tune!(p, row_icon, METRICS.icon);
-    rune::icon(glyph, size)
+    rune::el()
         .key("icon")
-        .mt(copy_top + (p.row_title().line_px() - size) / 2.0)
-        .color(p.k.c.icon_muted)
+        .w(ROW_ICON_WELL)
+        .h(ROW_ICON_WELL)
+        .radius(9.0)
+        .fill(p.k.c.bg_base)
+        .border(p.hair.max(1.0), p.k.c.border_muted)
+        .center()
         .a11y_hidden()
+        .child(rune::icon(glyph, size).color(p.text()))
 }

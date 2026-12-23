@@ -529,15 +529,28 @@ fn lab_row(ui: &Ui, p: Paint, entry: &Row, new: bool, featured: bool, layer: &mu
     } else {
         format!("lab-card-{}", lab.id())
     };
-    let switch = controls::switch(entry.on)
-        .label(entry.title)
-        .hide_label()
-        .disabled(entry.locked)
-        .on_toggle(move |ui: &mut Ui| flip(ui, lab))
-        .build(p.k)
+    let visual_switch = if entry.locked {
+        controls::disabled_row_switch(p)
+    } else {
+        controls::row_switch(p, entry.on)
+    };
+    let mut switch = row()
         .key(row_key(lab))
+        .role("switch")
+        .label(entry.title)
+        .checked(entry.on)
         .size(METRICS.row_h, METRICS.row_h_compact)
-        .justify_end();
+        .center_y()
+        .justify_end()
+        .child(visual_switch);
+    if entry.locked {
+        switch = switch.disabled(true);
+    } else {
+        switch = switch
+            .focusable(true)
+            .cursor(rune::Cursor::Pointer)
+            .on_press(move |ui: &mut Ui| flip(ui, lab));
+    }
     let mut group =
         col()
             .key(key)
@@ -562,7 +575,7 @@ fn lab_row(ui: &Ui, p: Paint, entry: &Row, new: bool, featured: bool, layer: &mu
         group = group.child(
             col()
                 .key("options")
-                .pl(METRICS.row_px + METRICS.icon_lead)
+                .pl(METRICS.row_px + METRICS.icon_well_lead)
                 .pr(METRICS.row_px)
                 .pb(12.0)
                 .gap(8.0)
