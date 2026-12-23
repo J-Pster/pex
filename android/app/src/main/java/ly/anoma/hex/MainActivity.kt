@@ -15,13 +15,19 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -30,8 +36,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -224,6 +235,9 @@ private fun SetupScreen(page: Int, setup: Setup, go: (Int) -> Unit, ask: () -> U
                         language: PhoneLanguage) {
     val colors = MaterialTheme.colorScheme
     var text by remember(page) { mutableStateOf("") }
+    // Interactive preview selection on Step 2 (0 = Bubble, 1 = Keyboard)
+    var selectedMode by remember(page) { mutableIntStateOf(if (setup.chosen && !setup.bubble) 1 else 0) }
+    var previewTick by remember(page) { mutableIntStateOf(0) }
     val keyboard = LocalSoftwareKeyboardController.current
     Surface(Modifier.fillMaxSize()) {
         Box(Modifier.safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
@@ -257,38 +271,42 @@ private fun SetupScreen(page: Int, setup: Setup, go: (Int) -> Unit, ask: () -> U
                             Spacer(Modifier.height(16.dp))
                         }
                         2 -> {
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(8.dp))
                             Heading(stringResource(R.string.setup_mode_title))
                             Detail(stringResource(R.string.setup_mode_detail))
-                            Spacer(Modifier.height(22.dp))
-                            ModeChoiceCard(
-                                title = stringResource(R.string.setup_mode_bubble_title),
-                                badge = stringResource(if (setup.bubble) R.string.setup_mode_bubble_active else R.string.setup_mode_bubble_badge),
-                                description = stringResource(R.string.setup_mode_bubble_desc),
-                                actionLabel = stringResource(if (setup.bubble) R.string.setup_mode_bubble_active else R.string.setup_mode_bubble_action),
-                                active = setup.bubble,
-                                onClick = { download(); openBubble() }
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            val kbAction = when {
-                                setup.chosen -> stringResource(R.string.setup_mode_keyboard_active)
-                                setup.enabled -> stringResource(R.string.setup_mode_keyboard_choose)
-                                else -> stringResource(R.string.setup_mode_keyboard_enable)
+                            Spacer(Modifier.height(20.dp))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                InteractiveModePreviewCard(
+                                    title = stringResource(R.string.setup_mode_bubble_title),
+                                    subtitle = stringResource(R.string.setup_mode_bubble_badge),
+                                    active = setup.bubble,
+                                    selected = selectedMode == 0,
+                                    isBubble = true,
+                                    pulseTick = if (selectedMode == 0) previewTick else 0,
+                                    modifier = Modifier.weight(1f),
+                                    onSelect = { selectedMode = 0; previewTick++ }
+                                )
+                                InteractiveModePreviewCard(
+                                    title = stringResource(R.string.setup_mode_keyboard_title),
+                                    subtitle = stringResource(R.string.setup_mode_keyboard_badge),
+                                    active = setup.chosen,
+                                    selected = selectedMode == 1,
+                                    isBubble = false,
+                                    pulseTick = if (selectedMode == 1) previewTick else 0,
+                                    modifier = Modifier.weight(1f),
+                                    onSelect = { selectedMode = 1; previewTick++ }
+                                )
                             }
-                            ModeChoiceCard(
-                                title = stringResource(R.string.setup_mode_keyboard_title),
-                                badge = stringResource(if (setup.chosen) R.string.setup_mode_keyboard_active else R.string.setup_mode_keyboard_badge),
-                                description = stringResource(R.string.setup_mode_keyboard_desc),
-                                actionLabel = kbAction,
-                                active = setup.chosen,
-                                onClick = {
-                                    download()
-                                    if (!setup.enabled) enable() else choose()
-                                }
+                            Spacer(Modifier.height(14.dp))
+                            // Short 1-line caption for whichever preview is selected
+                            Text(
+                                stringResource(if (selectedMode == 0) R.string.setup_mode_bubble_desc else R.string.setup_mode_keyboard_desc),
+                                color = colors.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium
                             )
-                            if (!setup.enabled && !setup.chosen) {
-                                Detail(stringResource(R.string.setup_keyboard_warning))
-                            }
                             Spacer(Modifier.height(16.dp))
                         }
                         else -> Practice(text, { text = it }, setup, choose, model)
@@ -309,20 +327,28 @@ private fun SetupScreen(page: Int, setup: Setup, go: (Int) -> Unit, ask: () -> U
                         }
                     }
                     2 -> {
-                        if (setup.bubble || setup.chosen) {
-                            Button(onClick = { go(3) }, shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                                Text(stringResource(R.string.setup_continue), style = MaterialTheme.typography.titleMedium)
-                            }
-                        } else {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedButton(onClick = { go(4) }, shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f).height(52.dp)) {
-                                    Text(stringResource(R.string.setup_skip))
+                        val selectedReady = if (selectedMode == 0) setup.bubble else setup.chosen
+                        val primaryActionLabel = when {
+                            selectedReady -> R.string.setup_continue
+                            selectedMode == 0 -> R.string.setup_mode_bubble_action
+                            setup.enabled -> R.string.setup_mode_keyboard_choose
+                            else -> R.string.setup_mode_keyboard_enable
+                        }
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                download()
+                                when {
+                                    selectedReady -> go(3)
+                                    selectedMode == 0 -> openBubble()
+                                    !setup.enabled -> enable()
+                                    else -> choose()
                                 }
-                                Button(onClick = { download(); openBubble() }, shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1.3f).height(52.dp)) {
-                                    Text(stringResource(R.string.setup_mode_bubble_title))
+                            }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                                Text(stringResource(primaryActionLabel), style = MaterialTheme.typography.titleMedium)
+                            }
+                            if (!setup.bubble && !setup.chosen) {
+                                TextButton(onClick = { go(4) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                                    Text(stringResource(R.string.setup_skip))
                                 }
                             }
                         }
@@ -347,41 +373,190 @@ private fun SetupScreen(page: Int, setup: Setup, go: (Int) -> Unit, ask: () -> U
 }
 
 @Composable
-private fun ModeChoiceCard(title: String, badge: String, description: String, actionLabel: String,
-                           active: Boolean, onClick: () -> Unit) {
+private fun InteractiveModePreviewCard(
+    title: String,
+    subtitle: String,
+    active: Boolean,
+    selected: Boolean,
+    isBubble: Boolean,
+    pulseTick: Int,
+    modifier: Modifier = Modifier,
+    onSelect: () -> Unit
+) {
     val colors = MaterialTheme.colorScheme
-    val borderColor = if (active) colors.primary else colors.outline
-    val borderWidth = if (active) 1.5.dp else 1.dp
+    val ink = colors.onSurface
+    val surface = colors.surface
+    val muted = colors.onSurfaceVariant
+    val outline = colors.outline
+
+    // Brief interactive animation when the user taps this preview card
+    var demoPlaying by remember(pulseTick) { mutableStateOf(pulseTick > 0) }
+    LaunchedEffect(pulseTick) {
+        if (pulseTick > 0) {
+            demoPlaying = true
+            delay(1300)
+            demoPlaying = false
+        }
+    }
+
+    val pillWidth by animateDpAsState(
+        targetValue = if (selected && demoPlaying) 64.dp else 28.dp,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "previewPillWidth"
+    )
     Column(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+        modifier
+            .clip(RoundedCornerShape(18.dp))
             .background(colors.surfaceVariant)
-            .border(borderWidth, borderColor, RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .border(if (selected) 2.dp else 1.dp, if (selected) ink else outline, RoundedCornerShape(18.dp))
+            .clickable(onClick = onSelect)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = if (active) colors.primary else colors.surface,
-                border = if (active) null else BorderStroke(1.dp, colors.outline)
-            ) {
-                Text(
-                    badge,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (active) colors.onPrimary else colors.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
+        // Miniature interactive phone mockup (V2: authentic staggered QWERTY + wide spacebar)
+        Box(
+            Modifier.fillMaxWidth()
+                .height(178.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(surface)
+                .border(1.dp, outline.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val chatPadX = 10.dp.toPx()
+
+                // Chat area (top ~50%)
+                val msgMuted = muted.copy(alpha = 0.16f)
+                val msgActive = if (selected) ink.copy(alpha = if (demoPlaying) 0.90f else 0.78f) else muted.copy(alpha = 0.24f)
+                drawRoundRect(msgMuted, Offset(chatPadX, 12.dp.toPx()), Size(w * 0.56f, 11.dp.toPx()), CornerRadius(6.dp.toPx(), 6.dp.toPx()))
+                drawRoundRect(msgActive, Offset(w - chatPadX - w * 0.62f, 29.dp.toPx()), Size(w * 0.62f, 13.dp.toPx()), CornerRadius(6.dp.toPx(), 6.dp.toPx()))
+                // Input composer bar above keyboard
+                val kbTop = h * 0.51f
+                drawRoundRect(muted.copy(alpha = 0.11f), Offset(chatPadX, kbTop - 22.dp.toPx()), Size(w - chatPadX * 2f, 15.dp.toPx()), CornerRadius(8.dp.toPx(), 8.dp.toPx()))
+
+                // Keyboard deck background
+                val kbBg = muted.copy(alpha = 0.14f)
+                drawRect(kbBg, Offset(0f, kbTop), Size(w, h - kbTop))
+
+                val padX = 5.dp.toPx()
+                val gapX = 2.5.dp.toPx()
+                val gapY = 3.5.dp.toPx()
+                val keySurface = surface
+                val modSurface = muted.copy(alpha = 0.30f)
+                val keyCorner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+
+                // Top suggestion / toolbar strip
+                val stripTop = kbTop + 4.dp.toPx()
+                val stripH = 12.dp.toPx()
+                if (!isBubble) {
+                    val hkW = 18.dp.toPx()
+                    val hkLeft = w - padX - hkW
+                    val hkColor = if (selected) Color(0xFF2E9E5B) else ink
+                    drawRoundRect(
+                        color = hkColor,
+                        topLeft = Offset(hkLeft, stripTop),
+                        size = Size(hkW, stripH),
+                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                    )
+                    // Subtle white center dot/mark inside Hex key so it reads distinctly from Enter
+                    drawCircle(
+                        color = Color.White,
+                        radius = 2.4.dp.toPx(),
+                        center = Offset(hkLeft + hkW / 2f, stripTop + stripH / 2f)
+                    )
+                }
+
+                // 4 authentic staggered QWERTY rows
+                val rowsTop = stripTop + stripH + 4.dp.toPx()
+                val availH = (h - rowsTop - 6.dp.toPx()).coerceAtLeast(36f)
+                val rowH = (availH - gapY * 3f) / 4f
+                val innerW = w - padX * 2f
+
+                // Row 1: 10 keys (QWERTYUIOP)
+                val k10W = (innerW - gapX * 9f) / 10f
+                for (c in 0 until 10) {
+                    drawRoundRect(keySurface, Offset(padX + c * (k10W + gapX), rowsTop), Size(k10W, rowH), keyCorner)
+                }
+
+                // Row 2: 9 staggered keys (ASDFGHJKL)
+                val r2Y = rowsTop + rowH + gapY
+                val r2Indent = k10W * 0.5f
+                val r2InnerW = innerW - r2Indent * 2f
+                val k9W = (r2InnerW - gapX * 8f) / 9f
+                for (c in 0 until 9) {
+                    drawRoundRect(keySurface, Offset(padX + r2Indent + c * (k9W + gapX), r2Y), Size(k9W, rowH), keyCorner)
+                }
+
+                // Row 3: Shift + 7 keys + Backspace
+                val r3Y = r2Y + rowH + gapY
+                val modW = k10W * 1.45f
+                drawRoundRect(modSurface, Offset(padX, r3Y), Size(modW, rowH), keyCorner)
+                drawRoundRect(modSurface, Offset(w - padX - modW, r3Y), Size(modW, rowH), keyCorner)
+                val r3MidLeft = padX + modW + gapX * 1.4f
+                val r3MidW = (w - padX - modW - gapX * 1.4f) - r3MidLeft
+                val k7W = (r3MidW - gapX * 6f) / 7f
+                for (c in 0 until 7) {
+                    drawRoundRect(keySurface, Offset(r3MidLeft + c * (k7W + gapX), r3Y), Size(k7W, rowH), keyCorner)
+                }
+
+                // Row 4: ?123 + wide Spacebar + dark Enter
+                val r4Y = r3Y + rowH + gapY
+                val numW = k10W * 1.8f
+                val enterW = k10W * 1.9f
+                val spaceLeft = padX + numW + gapX * 1.5f
+                val spaceW = (w - padX - enterW - gapX * 1.5f) - spaceLeft
+                drawRoundRect(modSurface, Offset(padX, r4Y), Size(numW, rowH), keyCorner)
+                drawRoundRect(keySurface, Offset(spaceLeft, r4Y), Size(spaceW, rowH), keyCorner)
+                drawRoundRect(ink, Offset(w - padX - enterW, r4Y), Size(enterW, rowH), keyCorner)
+            }
+
+            // Floating Bubble live overlay in the Bubble preview card
+            if (isBubble) {
+                Box(
+                    Modifier.align(Alignment.CenterEnd)
+                        .padding(end = 8.dp, bottom = 30.dp)
+                        .width(pillWidth)
+                        .height(26.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (selected) Color(0xFF2E9E5B) else ink),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (selected && demoPlaying) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            listOf(6.dp, 12.dp, 9.dp, 13.dp, 7.dp).forEach { bh ->
+                                Box(Modifier.width(2.5.dp).height(bh).clip(CircleShape).background(Color.White))
+                            }
+                        }
+                    } else {
+                        Icon(painterResource(R.drawable.hex_mark), null, Modifier.size(13.dp), tint = Color.White)
+                    }
+                }
+            }
+
+            // Active checkmark badge if already enabled on this device
+            if (active) {
+                Box(
+                    Modifier.align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF2E9E5B)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(painterResource(R.drawable.ic_check), null, Modifier.size(11.dp), tint = Color.White)
+                }
             }
         }
-        Text(description, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-        if (!active) {
-            Text(actionLabel, color = colors.primary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
-                modifier = Modifier.padding(top = 2.dp))
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
+            Text(
+                if (active) stringResource(R.string.setup_mode_bubble_active) else subtitle,
+                fontSize = 12.sp,
+                color = if (active) Color(0xFF2E9E5B) else muted,
+                maxLines = 1
+            )
         }
     }
 }

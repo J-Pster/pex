@@ -8,6 +8,14 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
@@ -337,17 +345,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                 .padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (page == Page.Home) {
-                    val bubbleLive = setup.bubble && !bubblePaused
-                    val dotColor = when {
-                        bubbleLive -> Color(0xFF2E9E5B)
-                        setup.bubble && bubblePaused -> Color(0xFFD99B26)
-                        else -> colorResource(R.color.quiet)
-                    }
-                    val statusText = stringResource(when {
-                        bubbleLive -> R.string.home_status_active
-                        setup.bubble && bubblePaused -> R.string.home_status_paused
-                        else -> R.string.home_status_off
-                    })
+                    val langBadge = (selectedLanguage?.code ?: automatic.code).uppercase(Locale.ROOT)
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -356,31 +354,35 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Image(painterResource(R.drawable.hex_mark), null, Modifier.size(26.dp),
                                 colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
-                            Label(stringResource(R.string.app_name), size = 24, weight = FontWeight.SemiBold,
+                            Label(stringResource(R.string.app_name), size = 26, weight = FontWeight.SemiBold,
                                 mod = Modifier.semantics { heading() })
-                            Row(
-                                Modifier.clip(RoundedCornerShape(12.dp))
-                                    .background(colorResource(R.color.sheet))
-                                    .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-                                Label(statusText, size = 12, weight = FontWeight.Medium, muted = !bubbleLive)
-                            }
                         }
-                        val langBadge = (selectedLanguage?.code ?: automatic.code).uppercase(Locale.ROOT)
-                        Row(
-                            Modifier.heightIn(min = 36.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(colorResource(R.color.sheet))
-                                .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(12.dp))
-                                .clickable(role = Role.Button) { languageParent = Page.Home; open(Page.Language) }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Label(langBadge, size = 12, weight = FontWeight.SemiBold)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Style quick-cycle chip
+                            Row(
+                                Modifier.heightIn(min = 36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colorResource(R.color.sheet))
+                                    .clickable(role = Role.Button) {
+                                        val nextIdx = (Style.entries.indexOf(style) + 1) % Style.entries.size
+                                        speech.style = Style.entries[nextIdx]
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Label(stringResource(style.label), size = 12, weight = FontWeight.Medium)
+                            }
+                            // Language chip
+                            Row(
+                                Modifier.heightIn(min = 36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colorResource(R.color.ink))
+                                    .clickable(role = Role.Button) { languageParent = Page.Home; open(Page.Language) }
+                                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Label(langBadge, size = 12, weight = FontWeight.SemiBold, inverted = true)
+                            }
                         }
                     }
                 } else {
@@ -401,122 +403,105 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                 when (page) {
                     Page.Home -> {
                         val bubbleLive = setup.bubble && !bubblePaused
-                        // OpenWisp-inspired minimal Hero: live Bubble glyph + primary Start/Pause/Enable pill + quick style pills
-                        Column(
-                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Box(
-                                Modifier.size(58.dp)
-                                    .alpha(if (bubbleLive) bubbleOpacity else 0.55f)
+                        val bubbleDot = when {
+                            bubbleLive -> Color(0xFF2E9E5B)
+                            setup.bubble && bubblePaused -> Color(0xFFD99B26)
+                            else -> colorResource(R.color.quiet)
+                        }
+                        val bubbleStateLabel = stringResource(when {
+                            bubbleLive -> R.string.home_status_active
+                            setup.bubble && bubblePaused -> R.string.home_status_paused
+                            else -> R.string.home_status_off
+                        })
+                        val bubbleHint = stringResource(when {
+                            !setup.mic -> R.string.setup_next_microphone
+                            !setup.bubble -> R.string.home_tile_bubble_tap_enable
+                            bubblePaused -> R.string.home_tile_bubble_tap_resume
+                            else -> R.string.home_tile_bubble_tap_pause
+                        })
+
+                        // 2-Column Tactile Hex Bento Control Deck (original Hex console layout)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            // Left Bento Tile: Floating Bubble Master Switch
+                            Column(
+                                Modifier.weight(1f)
+                                    .height(148.dp)
                                     .clip(RoundedCornerShape(18.dp))
                                     .background(colorResource(if (bubbleLive) R.color.ink else R.color.sheet))
-                                    .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(18.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Image(
-                                    painterResource(R.drawable.hex_mark),
-                                    null,
-                                    Modifier.size(28.dp),
-                                    colorFilter = ColorFilter.tint(colorResource(if (bubbleLive) R.color.page else R.color.ink))
-                                )
-                            }
-                            val primaryBtnLabel = stringResource(when {
-                                !setup.mic -> R.string.home_btn_allow_mic
-                                !setup.bubble -> R.string.home_btn_enable_bubble
-                                bubblePaused -> R.string.home_btn_start_bubble
-                                else -> R.string.home_btn_pause_bubble
-                            })
-                            Box(
-                                Modifier.fillMaxWidth(0.80f).height(48.dp)
-                                    .clip(RoundedCornerShape(24.dp))
-                                    .background(colorResource(if (bubbleLive) R.color.sheet else R.color.ink))
-                                    .then(if (bubbleLive) Modifier.border(1.dp, colorResource(R.color.rule), RoundedCornerShape(24.dp)) else Modifier)
                                     .clickable(role = Role.Button) {
                                         when {
                                             !setup.mic -> setupPage(1)
                                             !setup.bubble -> BubbleStatus.openAccessibilitySettings(context)
                                             else -> bubblePrefs.paused = !bubblePaused
                                         }
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Label(primaryBtnLabel, weight = FontWeight.SemiBold, inverted = !bubbleLive)
-                            }
-                            // Quick Style Pills
-                            Row(
-                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-                            ) {
-                                Style.entries.forEach { s ->
-                                    val selected = style == s
-                                    Box(
-                                        Modifier.heightIn(min = 36.dp)
-                                            .clip(RoundedCornerShape(50))
-                                            .background(colorResource(if (selected) R.color.ink else R.color.sheet))
-                                            .then(if (!selected) Modifier.border(1.dp, colorResource(R.color.rule), RoundedCornerShape(50)) else Modifier)
-                                            .clickable(role = Role.Button) { speech.style = s }
-                                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Label(stringResource(s.label), size = 13, weight = FontWeight.Medium, inverted = selected)
                                     }
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Image(
+                                        painterResource(R.drawable.hex_mark),
+                                        null,
+                                        Modifier.size(22.dp),
+                                        colorFilter = ColorFilter.tint(colorResource(if (bubbleLive) R.color.page else R.color.ink))
+                                    )
+                                    Box(Modifier.size(9.dp).clip(CircleShape).background(bubbleDot))
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Label(stringResource(R.string.home_tile_bubble), size = 12,
+                                        inverted = bubbleLive, muted = !bubbleLive)
+                                    Label(bubbleStateLabel, size = 20, weight = FontWeight.SemiBold, inverted = bubbleLive)
+                                    Label(bubbleHint, size = 12,
+                                        inverted = bubbleLive, muted = !bubbleLive)
                                 }
                             }
-                        }
 
-                        // Engine Mode Card (Desktop GPU via Tailscale vs On-Device Local Whisper)
-                        Card {
-                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Label(stringResource(R.string.home_engine_section), size = 13, weight = FontWeight.Medium, muted = true)
-                                SegmentedToggle(
-                                    options = listOf(
-                                        true to stringResource(R.string.home_engine_gpu),
-                                        false to stringResource(R.string.home_engine_local)
-                                    ),
-                                    selected = remoteBridgeEnabled,
-                                    onSelect = { speech.remoteBridgeEnabled = it }
-                                )
-                                val engineLine = if (remoteBridgeEnabled) {
-                                    if (speech.remoteBridgeUrl.isNotBlank())
-                                        stringResource(R.string.home_engine_gpu_ready, speech.remoteBridgeUrl.removePrefix("http://").removePrefix("https://"))
-                                    else stringResource(R.string.home_engine_gpu_unconfigured)
-                                } else {
-                                    val modelName = when {
-                                        localModel == LocalWhisperModel.LargeV3Turbo && largeTurbo == ModelStore.State.Ready -> "Large-v3-Turbo"
-                                        model == ModelStore.State.Ready -> "Small"
-                                        else -> "Built-in Tiny"
-                                    }
-                                    stringResource(R.string.home_engine_local_ready, modelName)
+                            // Right Bento Tile: Transcription Engine Switcher (PC GPU <-> On-Device)
+                            val engineSub = if (remoteBridgeEnabled) {
+                                if (speech.remoteBridgeUrl.isNotBlank())
+                                    stringResource(if (remoteFallback == RemoteFallback.ElevenLabs)
+                                        R.string.home_engine_backup_elevenlabs else R.string.home_engine_backup_local)
+                                else stringResource(R.string.home_engine_gpu_unconfigured)
+                            } else {
+                                when {
+                                    localModel == LocalWhisperModel.LargeV3Turbo && largeTurbo == ModelStore.State.Ready -> "Large-v3-Turbo"
+                                    model == ModelStore.State.Ready -> "Whisper Small"
+                                    else -> "Built-in Tiny"
                                 }
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Label(engineLine, size = 13, muted = true, lines = 2)
-                                        if (remoteBridgeEnabled) {
-                                            Label(
-                                                stringResource(if (remoteFallback == RemoteFallback.ElevenLabs)
-                                                    R.string.home_engine_backup_elevenlabs else R.string.home_engine_backup_local),
-                                                size = 12, muted = true
-                                            )
-                                        }
-                                    }
+                            }
+                            Column(
+                                Modifier.weight(1f)
+                                    .height(148.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(colorResource(R.color.sheet))
+                                    .clickable(role = Role.Button) { speech.remoteBridgeEnabled = !remoteBridgeEnabled }
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Label(stringResource(R.string.home_tile_engine), size = 12, muted = true, weight = FontWeight.Medium)
                                     Box(
-                                        Modifier.clip(RoundedCornerShape(8.dp))
+                                        Modifier.clip(RoundedCornerShape(6.dp))
+                                            .background(colorResource(R.color.page))
                                             .clickable(role = Role.Button) { open(Page.Dictation) }
-                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                            .padding(horizontal = 7.dp, vertical = 3.dp)
                                     ) {
-                                        Label(stringResource(R.string.home_engine_configure), size = 13, weight = FontWeight.SemiBold)
+                                        Label("›", size = 15, weight = FontWeight.SemiBold)
                                     }
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Label(
+                                        stringResource(if (remoteBridgeEnabled) R.string.home_engine_gpu else R.string.home_engine_local),
+                                        size = 20, weight = FontWeight.SemiBold
+                                    )
+                                    Label(engineSub, size = 12, muted = true)
                                 }
                             }
                         }
 
-                        // Inline Dictation Playground Card
+                        // Tactile Live Dictation Strip
                         Card(Modifier.onGloballyPositioned {
                             transcriptCard = it.boundsInWindow()
                             transcriptCut = transcriptCard!!.height < it.size.height - 1 || transcriptCard!!.width < it.size.width - 1
@@ -530,16 +515,17 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                     val isRecording = phase == SpeechPhase.Opening || phase == SpeechPhase.Listening
                                     Box(
                                         Modifier.size(44.dp)
-                                            .clip(CircleShape)
+                                            .clip(RoundedCornerShape(12.dp))
                                             .background(if (isRecording) Color(0xFFD94B4B) else colorResource(R.color.ink))
                                             .clickable(phase != SpeechPhase.Transcribing, role = Role.Button) { dictate() },
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Label(
+                                        BasicText(
                                             if (isRecording) "■" else "●",
-                                            size = 14,
-                                            inverted = !isRecording,
-                                            mod = Modifier
+                                            style = TextStyle(
+                                                fontSize = 14.sp,
+                                                color = if (isRecording) Color.White else colorResource(R.color.page)
+                                            )
                                         )
                                     }
                                     Column(Modifier.weight(1f)) {
@@ -587,9 +573,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                         }) { practice = it }
                         Updates.HomeCard()
 
-                        // Collapsible Floating Bubble Customization Card (OpenWisp-inspired)
+                        // Bubble Studio: Interactive Collapsible Customization with Live Scaled Preview
                         Card {
-                            val sizeSummary = String.format(Locale.US, "%.2g×", bubbleScale)
+                            val sizeOptions = listOf(0.70f to "0.7×", 0.85f to "0.85×", 1.00f to "1.0×", 1.15f to "1.15×")
+                            val nearestOption = sizeOptions.minBy { abs(it.first - bubbleScale) }
                             val opacityPct = "${(bubbleOpacity * 100).toInt()}%"
                             Row(
                                 Modifier.fillMaxWidth()
@@ -601,54 +588,90 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             ) {
                                 Label(stringResource(R.string.bubble_custom_section), weight = FontWeight.Medium)
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Label("$sizeSummary · $opacityPct", size = 13, muted = true)
+                                    BasicText(
+                                        "${nearestOption.second} · $opacityPct",
+                                        style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, color = colorResource(R.color.quiet))
+                                    )
                                     Label(if (bubbleCustomizeExpanded) "−" else "+", size = 18, muted = true)
                                 }
                             }
-                            if (bubbleCustomizeExpanded) {
-                                Rule()
-                                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Label(stringResource(R.string.bubble_custom_size), size = 13, muted = true)
-                                    val sizeOptions = listOf(0.70f to "0.7×", 0.85f to "0.85×", 1.00f to "1.0×", 1.15f to "1.15×")
-                                    val nearestSize = sizeOptions.minBy { abs(it.first - bubbleScale) }.first
-                                    SegmentedToggle(
-                                        options = sizeOptions,
-                                        selected = nearestSize,
-                                        onSelect = { bubblePrefs.scale = it }
+                            AnimatedVisibility(
+                                visible = bubbleCustomizeExpanded,
+                                enter = expandVertically(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) + fadeIn(),
+                                exit = shrinkVertically(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)) + fadeOut()
+                            ) {
+                                Column {
+                                    Rule()
+                                    // Live interactive miniature stage showing exact bubble size & opacity in real time
+                                    val livePreviewDp by animateDpAsState(
+                                        targetValue = (50f * bubbleScale).dp,
+                                        animationSpec = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow),
+                                        label = "studioBubbleSize"
                                     )
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Label(stringResource(R.string.bubble_custom_opacity), size = 13, muted = true)
-                                        BasicText(
-                                            opacityPct,
-                                            style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = colorResource(R.color.ink))
+                                    Box(
+                                        Modifier.fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                                            .height(76.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(colorResource(R.color.page)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(
+                                            Modifier.size(livePreviewDp)
+                                                .alpha(bubbleOpacity)
+                                                .clip(RoundedCornerShape(livePreviewDp * 0.30f))
+                                                .background(colorResource(R.color.ink)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Image(
+                                                painterResource(R.drawable.hex_mark),
+                                                null,
+                                                Modifier.size(livePreviewDp * 0.50f),
+                                                colorFilter = ColorFilter.tint(colorResource(R.color.page))
+                                            )
+                                        }
+                                    }
+                                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Label(stringResource(R.string.bubble_custom_size), size = 13, muted = true)
+                                        SegmentedToggle(
+                                            options = sizeOptions,
+                                            selected = nearestOption.first,
+                                            onSelect = { bubblePrefs.scale = it }
+                                        )
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Label(stringResource(R.string.bubble_custom_opacity), size = 13, muted = true)
+                                            BasicText(
+                                                opacityPct,
+                                                style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = colorResource(R.color.ink))
+                                            )
+                                        }
+                                        Slider(
+                                            value = bubbleOpacity,
+                                            onValueChange = { bubblePrefs.opacity = it },
+                                            valueRange = BubblePreferences.MIN_OPACITY..BubblePreferences.MAX_OPACITY,
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = colorResource(R.color.ink),
+                                                activeTrackColor = colorResource(R.color.ink),
+                                                inactiveTrackColor = colorResource(R.color.rule)
+                                            )
                                         )
                                     }
-                                    Slider(
-                                        value = bubbleOpacity,
-                                        onValueChange = { bubblePrefs.opacity = it },
-                                        valueRange = BubblePreferences.MIN_OPACITY..BubblePreferences.MAX_OPACITY,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = colorResource(R.color.ink),
-                                            activeTrackColor = colorResource(R.color.ink),
-                                            inactiveTrackColor = colorResource(R.color.rule)
-                                        )
-                                    )
+                                    Rule()
+                                    Toggle(stringResource(R.string.bubble_custom_auto_shrink),
+                                        stringResource(R.string.bubble_custom_auto_shrink_detail),
+                                        bubbleAutoShrink) { bubblePrefs.autoShrink = it }
+                                    Rule()
+                                    Toggle(stringResource(R.string.bubble_custom_only_fields),
+                                        stringResource(R.string.bubble_custom_only_fields_detail),
+                                        bubbleOnlyFields) { bubblePrefs.showOnlyInTextFields = it }
+                                    Rule()
+                                    Toggle(stringResource(R.string.bubble_custom_auto_paste), null, bubbleAutoPaste) { bubblePrefs.autoPaste = it }
+                                    Rule()
+                                    Toggle(stringResource(R.string.bubble_custom_auto_copy), null, bubbleAutoCopy) { bubblePrefs.autoCopy = it }
+                                    Rule()
+                                    Toggle(stringResource(R.string.bubble_custom_haptics), null, bubbleHaptics) { bubblePrefs.haptics = it }
                                 }
-                                Rule()
-                                Toggle(stringResource(R.string.bubble_custom_auto_shrink),
-                                    stringResource(R.string.bubble_custom_auto_shrink_detail),
-                                    bubbleAutoShrink) { bubblePrefs.autoShrink = it }
-                                Rule()
-                                Toggle(stringResource(R.string.bubble_custom_only_fields),
-                                    stringResource(R.string.bubble_custom_only_fields_detail),
-                                    bubbleOnlyFields) { bubblePrefs.showOnlyInTextFields = it }
-                                Rule()
-                                Toggle(stringResource(R.string.bubble_custom_auto_paste), null, bubbleAutoPaste) { bubblePrefs.autoPaste = it }
-                                Rule()
-                                Toggle(stringResource(R.string.bubble_custom_auto_copy), null, bubbleAutoCopy) { bubblePrefs.autoCopy = it }
-                                Rule()
-                                Toggle(stringResource(R.string.bubble_custom_haptics), null, bubbleHaptics) { bubblePrefs.haptics = it }
                             }
                         }
 

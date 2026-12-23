@@ -7,7 +7,7 @@ internal class BubblePreferences(context: Context) {
     companion object {
         const val PREFS_NAME = "bubble"
         val SCALE_OPTIONS = listOf(0.70f, 0.85f, 1.00f, 1.15f)
-        const val DEFAULT_SCALE = 0.90f
+        const val DEFAULT_SCALE = 0.85f
         const val MIN_OPACITY = 0.45f
         const val MAX_OPACITY = 1.00f
         const val DEFAULT_OPACITY = 0.92f
