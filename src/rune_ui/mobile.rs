@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::Duration;
 
-use rune::{El, Icon, Tx, row};
+use rune::{Color, El, Icon, Tx, col, el, row, text};
 
 use super::controls::{
     self, ButtonKind, CardRow, Paint, button, button_enabled, icon_row, note, section, step_row,
@@ -14,7 +14,8 @@ use super::icons;
 use super::{Pane, Ui, settings_body};
 use crate::desktop::i18n::tr;
 use crate::mobile_bridge::{
-    self, AddressKind, BridgeRuntimeStatus, DetectedAddress, detect_network_address,
+    self, AddressKind, BridgeRuntimeStatus, DetectedAddress, PairRequestView,
+    detect_network_address,
 };
 
 static KEY_ICON: Icon = Icon {
@@ -43,13 +44,28 @@ enum CopiedField {
     Token,
 }
 
-#[derive(Default)]
 pub(super) struct MobilePane {
     address: Option<DetectedAddress>,
     pending: Option<Receiver<DetectedAddress>>,
     reveal_token: bool,
+    show_qr: bool,
     copied: Option<CopiedField>,
     last_status: BridgeRuntimeStatus,
+    pending_pairs: Vec<PairRequestView>,
+}
+
+impl Default for MobilePane {
+    fn default() -> Self {
+        Self {
+            address: None,
+            pending: None,
+            reveal_token: false,
+            show_qr: true,
+            copied: None,
+            last_status: BridgeRuntimeStatus::Stopped,
+            pending_pairs: Vec::new(),
+        }
+    }
 }
 
 impl MobilePane {
@@ -61,8 +77,15 @@ impl MobilePane {
             }),
             pending: None,
             reveal_token: false,
+            show_qr: true,
             copied: None,
             last_status: BridgeRuntimeStatus::Stopped,
+            pending_pairs: vec![PairRequestView {
+                id: "fixture-req".into(),
+                device_name: "Galaxy S24+".into(),
+                code: "482-910".into(),
+                peer_ip: "192.168.1.42".into(),
+            }],
         }
     }
 
@@ -115,10 +138,18 @@ pub(super) fn poll(ui: &mut Ui, tx: &mut Tx) -> bool {
             ui.mobile.last_status = current;
             changed = true;
         }
-        if ui.settings.mobile_bridge.enabled
-            && ui.mobile.last_status == BridgeRuntimeStatus::Stopped
-        {
-            tx.wake_after(Duration::from_millis(100));
+        let pairs = mobile_bridge::pending_pair_requests();
+        if pairs != ui.mobile.pending_pairs {
+            ui.mobile.pending_pairs = pairs;
+            changed = true;
+        }
+        if ui.settings.mobile_bridge.enabled {
+            let interval = if ui.mobile.last_status == BridgeRuntimeStatus::Stopped {
+                Duration::from_millis(100)
+            } else {
+                Duration::from_millis(500)
+            };
+            tx.wake_after(interval);
         }
     }
 
@@ -144,6 +175,123 @@ fn masked_token(token: &str) -> String {
     } else {
         format!("{prefix}••••••••{suffix}")
     }
+}
+
+fn render_qr_box(payload: &str, p: Paint) -> Option<El> {
+    let (width, modules) = mobile_bridge::qr_matrix(payload)?;
+    let quiet = 2usize;
+    let total = width + quiet * 2;
+    let target = 152.0f32;
+    let cell = target / total as f32;
+    let mut canvas = el()
+        .key("qr-box")
+        .size(target, target)
+        .radius(p.k.radius.lg)
+        .fill(Color::srgb_u8(255, 255, 255))
+        .shrink();
+
+    let ink = Color::srgb_u8(14, 14, 16);
+    let mut idx = 0usize;
+    for y in 0..width {
+        let row_offset = y * width;
+        let mut x = 0usize;
+        while x < width {
+            if !modules[row_offset + x] {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < width && modules[row_offset + x] {
+                x += 1;
+            }
+            let run = x - start;
+            let px = (start + quiet) as f32 * cell;
+            let py = (y + quiet) as f32 * cell;
+            let pw = run as f32 * cell + 0.25;
+            let ph = cell + 0.25;
+            canvas = canvas.child(
+                el().key(format!("q{idx}"))
+                    .absolute(px, py)
+                    .size(pw, ph)
+                    .fill(ink)
+                    .a11y_hidden(),
+            );
+            idx += 1;
+        }
+    }
+    Some(canvas)
+}
+
+fn pairing_request_rows(ui: &Ui, p: Paint) -> Vec<CardRow> {
+    let pairs = if ui.is_fixture() {
+        ui.mobile.pending_pairs.clone()
+    } else {
+        mobile_bridge::pending_pair_requests()
+    };
+    pairs
+        .into_iter()
+        .map(|req| {
+            let approve_id = req.id.clone();
+            let deny_id = req.id.clone();
+            let subtitle = format!("Code {} · {} · Confirm this code matches your phone", req.code, req.peer_ip);
+            row()
+                .key(format!("pair-req-{}", req.id))
+                .px(controls::METRICS.row_px)
+                .py(14.0)
+                .gap(12.0)
+                .center_y()
+                .child(controls::status_dot(p.warning()))
+                .child(
+                    col()
+                        .key("copy")
+                        .grow(1.0)
+                        .shrink()
+                        .gap(2.0)
+                        .child(
+                            text(format!("{} wants to connect", req.device_name))
+                                .key("title")
+                                .font(p.row_title())
+                                .color(p.text()),
+                        )
+                        .child(
+                            text(subtitle)
+                                .key("subtitle")
+                                .font(controls::DESCRIPTION)
+                                .color(p.muted())
+                                .wrap(),
+                        ),
+                )
+                .child(
+                    row()
+                        .key("actions")
+                        .gap(6.0)
+                        .center_y()
+                        .child(button(
+                            p,
+                            &format!("deny-{}", req.id),
+                            tr("Deny"),
+                            ButtonKind::Secondary,
+                            move |ui, tx| {
+                                mobile_bridge::deny_pair_request(&deny_id);
+                                ui.mobile.pending_pairs.retain(|r| r.id != deny_id);
+                                tx.wake_after(Duration::from_millis(50));
+                            },
+                        ))
+                        .child(button(
+                            p,
+                            &format!("approve-{}", req.id),
+                            tr("Approve"),
+                            ButtonKind::Primary,
+                            move |ui, tx| {
+                                mobile_bridge::approve_pair_request(&approve_id);
+                                ui.mobile.pending_pairs.retain(|r| r.id != approve_id);
+                                tx.wake_after(Duration::from_millis(50));
+                            },
+                        )),
+                )
+                .into()
+        })
+        .collect()
 }
 
 pub(super) fn pane(ui: &Ui, p: Paint) -> El {
@@ -268,7 +416,7 @@ pub(super) fn pane(ui: &Ui, p: Paint) -> El {
         tr("Copy URL")
     };
     let has_url = url.is_some();
-    let url_for_copy = url.unwrap_or_default();
+    let url_for_copy = url.clone().unwrap_or_default();
     let url_row = icon_row(
         p,
         "mobile-server-url",
@@ -414,8 +562,8 @@ pub(super) fn pane(ui: &Ui, p: Paint) -> El {
             p,
             "mobile-step-2",
             2,
-            tr("Paste Server URL and Auth token"),
-            Some(tr("Use the Copy buttons above to paste both fields into Android.")),
+            tr("Tap Find my PC or Scan QR"),
+            Some(tr("On the same Wi-Fi, Find my PC sends an approval prompt here. On 4G or Tailscale, scan the QR code above.")),
             None,
         )
         .into(),
@@ -423,16 +571,104 @@ pub(super) fn pane(ui: &Ui, p: Paint) -> El {
             p,
             "mobile-step-3",
             3,
-            tr("Test connection and dictate"),
-            Some(tr("Tap Test connection, then select PC GPU as your active engine on Home.")),
+            tr("Approve and dictate"),
+            Some(tr("Once paired, select PC GPU on Home to transcribe with this PC's GPU.")),
             None,
         )
         .into(),
     ];
 
-    let content = controls::page(p, "mobile-page")
-        .child(section(p, "bridge-status", tr("Mobile Bridge"), vec![status_row]))
-        .child(section(p, "bridge-connection", tr("Connection"), connection_rows))
+    let qr_payload = (bridge.enabled && has_url && has_token)
+        .then(|| mobile_bridge::build_pair_qr_payload(url.as_deref().unwrap_or(""), &token));
+    let qr_row = {
+        let toggle_qr_label = if ui.mobile.show_qr {
+            tr("Hide QR")
+        } else {
+            tr("Show QR")
+        };
+        let mut container = row()
+            .key("mobile-qr-row")
+            .px(controls::METRICS.row_px)
+            .py(16.0)
+            .gap(20.0)
+            .center_y();
+        if ui.mobile.show_qr
+            && let Some(payload) = qr_payload.as_deref()
+            && let Some(qr_el) = render_qr_box(payload, p)
+        {
+            container = container.child(qr_el);
+        }
+        let desc = if !bridge.enabled {
+            tr("Enable the Mobile Bridge above to generate a pairing QR code and accept Find my PC requests.")
+        } else if !has_url || !has_token {
+            tr("Waiting for network address and auth token…")
+        } else {
+            tr("Scan from PEX Android → PC GPU → Scan QR (works on Tailscale, 4G, and Wi-Fi), or tap Find my PC on the same Wi-Fi to approve here.")
+        };
+        container
+            .child(
+                col()
+                    .key("qr-copy")
+                    .grow(1.0)
+                    .shrink()
+                    .gap(6.0)
+                    .child(
+                        text(tr("Pair with QR code or Wi-Fi discovery"))
+                            .key("title")
+                            .font(p.row_title())
+                            .color(p.text()),
+                    )
+                    .child(
+                        text(desc)
+                            .key("description")
+                            .font(controls::DESCRIPTION)
+                            .color(p.muted())
+                            .wrap(),
+                    )
+                    .child(
+                        row().key("qr-actions").pt(4.0).child(button_enabled(
+                            p,
+                            "toggle-qr",
+                            toggle_qr_label,
+                            ButtonKind::Secondary,
+                            qr_payload.is_some(),
+                            |ui, _| {
+                                ui.mobile.show_qr = !ui.mobile.show_qr;
+                            },
+                        )),
+                    ),
+            )
+    };
+
+    let pending_rows = pairing_request_rows(ui, p);
+    let mut content = controls::page(p, "mobile-page");
+    if !pending_rows.is_empty() {
+        content = content.child(section(
+            p,
+            "bridge-pairing-requests",
+            tr("Pairing request"),
+            pending_rows,
+        ));
+    }
+    content = content
+        .child(section(
+            p,
+            "bridge-status",
+            tr("Mobile Bridge"),
+            vec![status_row],
+        ))
+        .child(section(
+            p,
+            "bridge-quick-pair",
+            tr("Quick pair"),
+            vec![qr_row],
+        ))
+        .child(section(
+            p,
+            "bridge-connection",
+            tr("Connection"),
+            connection_rows,
+        ))
         .child(section(
             p,
             "bridge-setup",

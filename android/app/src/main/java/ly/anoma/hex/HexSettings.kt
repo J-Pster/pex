@@ -6,6 +6,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Build
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import ly.anoma.hex.speech.DiscoveredPc
+import ly.anoma.hex.speech.PairPollResult
+import ly.anoma.hex.speech.PairStartResult
+import ly.anoma.hex.speech.PcPairingClient
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -245,6 +255,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     var pcGpuHealth by remember { mutableStateOf<BridgeHealth?>(null) }
     var pcGpuChecking by remember { mutableStateOf(false) }
     var pcGpuUrlError by remember { mutableStateOf(false) }
+    var pairDiscovering by remember { mutableStateOf(false) }
+    var discoveredPcs by remember { mutableStateOf<List<DiscoveredPc>>(emptyList()) }
+    var pairWaiting by remember { mutableStateOf<PairStartResult.Waiting?>(null) }
+    var pairMessage by remember { mutableStateOf<String?>(null) }
 
     fun probePcGpu(url: String = speech.remoteBridgeUrl, token: String = speech.remoteBridgeToken) {
         if (url.isBlank()) {
@@ -262,6 +276,134 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                 pcGpuChecking = false
             }
         }.start()
+    }
+
+    fun applyPairedCredentials(url: String, token: String, host: String?) {
+        bridgeUrlDraft = url
+        bridgeTokenDraft = token
+        speech.remoteBridgeUrl = url
+        speech.remoteBridgeToken = token
+        speech.remoteBridgeEnabled = true
+        pcGpuUrlError = false
+        pairWaiting = null
+        discoveredPcs = emptyList()
+        pairMessage = context.getString(R.string.quick_pair_approved, host?.ifBlank { url } ?: url)
+        probePcGpu(url, token)
+    }
+
+    fun startPairWithPc(pc: DiscoveredPc) {
+        pairDiscovering = true
+        pairMessage = null
+        val deviceName = listOf(Build.MANUFACTURER, Build.MODEL)
+            .filter { !it.isNullOrBlank() }
+            .distinct()
+            .joinToString(" ")
+            .ifBlank { "Android phone" }
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread {
+            val res = PcPairingClient.requestPairing(pc.lanUrl, deviceName)
+            handler.post {
+                pairDiscovering = false
+                when (res) {
+                    is PairStartResult.Waiting -> {
+                        pairWaiting = res
+                        discoveredPcs = emptyList()
+                    }
+                    is PairStartResult.Failed -> {
+                        pairMessage = res.reason
+                    }
+                }
+            }
+        }.start()
+    }
+
+    fun startFindMyPc() {
+        if (pairDiscovering) return
+        pairDiscovering = true
+        pairWaiting = null
+        pairMessage = null
+        discoveredPcs = emptyList()
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread {
+            val pcs = PcPairingClient.discoverPcs()
+            handler.post {
+                when (pcs.size) {
+                    0 -> {
+                        pairDiscovering = false
+                        pairMessage = context.getString(R.string.quick_pair_no_pc)
+                    }
+                    1 -> startPairWithPc(pcs.first())
+                    else -> {
+                        pairDiscovering = false
+                        discoveredPcs = pcs
+                    }
+                }
+            }
+        }.start()
+    }
+
+    fun startQrScan() {
+        pairMessage = null
+        pairWaiting = null
+        discoveredPcs = emptyList()
+        val options = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .enableAutoZoom()
+            .build()
+        GmsBarcodeScanning.getClient(context, options)
+            .startScan()
+            .addOnSuccessListener { barcode ->
+                val raw = barcode.rawValue.orEmpty()
+                val parsed = PcPairingClient.parsePairQrUri(raw)
+                if (parsed != null) {
+                    applyPairedCredentials(parsed.url, parsed.token, parsed.host)
+                } else {
+                    pairMessage = context.getString(R.string.quick_pair_qr_invalid)
+                }
+            }
+            .addOnFailureListener { e ->
+                pairMessage = e.localizedMessage ?: "QR scanner unavailable"
+            }
+    }
+
+    LaunchedEffect(pairWaiting, page) {
+        val active = pairWaiting ?: return@LaunchedEffect
+        if (page != Page.PcGpu) return@LaunchedEffect
+        while (true) {
+            delay(1_000)
+            val poll = withContext(Dispatchers.IO) {
+                PcPairingClient.pollPairingStatus(active.targetUrl, active.requestId)
+            }
+            when (poll) {
+                PairPollResult.Pending -> Unit
+                is PairPollResult.Approved -> {
+                    val resolvedUrl = withContext(Dispatchers.IO) {
+                        PcPairingClient.resolveApprovedBridgeUrl(
+                            preferredUrl = poll.url,
+                            fallbackUrl = active.targetUrl,
+                            token = poll.token,
+                        )
+                    }
+                    applyPairedCredentials(resolvedUrl, poll.token, poll.host)
+                    break
+                }
+                PairPollResult.Denied -> {
+                    pairWaiting = null
+                    pairMessage = context.getString(R.string.quick_pair_denied)
+                    break
+                }
+                PairPollResult.Expired -> {
+                    pairWaiting = null
+                    pairMessage = context.getString(R.string.quick_pair_expired)
+                    break
+                }
+                is PairPollResult.Failed -> {
+                    pairWaiting = null
+                    pairMessage = poll.reason
+                    break
+                }
+            }
+        }
     }
 
     LaunchedEffect(page, speech.remoteBridgeUrl, speech.remoteBridgeToken) {
@@ -1203,6 +1345,94 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                         InlineLanguagePicker(
                                             selected = selectedLanguage,
                                             onSelect = { speech.language = it }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionHeader(stringResource(R.string.section_quick_pair))
+                            Card {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        PillButton(
+                                            text = stringResource(if (pairDiscovering) R.string.quick_pair_searching else R.string.quick_pair_find_pc),
+                                            primary = true,
+                                            enabled = !pairDiscovering && pairWaiting == null,
+                                            mod = Modifier.weight(1f)
+                                        ) { startFindMyPc() }
+                                        PillButton(
+                                            text = stringResource(R.string.quick_pair_scan_qr),
+                                            primary = false,
+                                            enabled = !pairDiscovering,
+                                            mod = Modifier.weight(1f)
+                                        ) { startQrScan() }
+                                    }
+                                    val waiting = pairWaiting
+                                    if (waiting != null) {
+                                        Column(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(colorResource(R.color.page))
+                                                .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(12.dp))
+                                                .padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Label(stringResource(R.string.quick_pair_waiting, waiting.host), weight = FontWeight.SemiBold)
+                                            Label(waiting.code, size = 26, weight = FontWeight.Bold)
+                                            Label(stringResource(R.string.quick_pair_code_note), size = 12, muted = true, lines = 2)
+                                            Box(Modifier.padding(top = 4.dp)) {
+                                                PillButton(
+                                                    text = stringResource(R.string.quick_pair_cancel),
+                                                    primary = false
+                                                ) { pairWaiting = null }
+                                            }
+                                        }
+                                    } else if (discoveredPcs.isNotEmpty()) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            discoveredPcs.forEach { pc ->
+                                                Row(
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(colorResource(R.color.page))
+                                                        .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(12.dp))
+                                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                        Label(pc.host, weight = FontWeight.SemiBold)
+                                                        Label(pc.preferredUrl, size = 12, muted = true)
+                                                    }
+                                                    PillButton(
+                                                        text = stringResource(R.string.quick_pair_connect),
+                                                        primary = true,
+                                                        enabled = !pairDiscovering
+                                                    ) { startPairWithPc(pc) }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    val statusMessage = pairMessage ?: if (waiting == null && discoveredPcs.isEmpty()) {
+                                        stringResource(R.string.quick_pair_hint)
+                                    } else {
+                                        null
+                                    }
+                                    if (statusMessage != null) {
+                                        Label(
+                                            statusMessage,
+                                            size = 13,
+                                            muted = true,
+                                            lines = 3
                                         )
                                     }
                                 }
