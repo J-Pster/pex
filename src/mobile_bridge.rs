@@ -860,6 +860,11 @@ fn handle_client(
         return;
     }
 
+    if method == "GET" && (path == "/history" || path.starts_with("/history?")) {
+        handle_history(&mut stream, path, host);
+        return;
+    }
+
     let endpoint = match crate::local_api::discover() {
         Ok(crate::local_api::Discovered::Live(ep)) => ep,
         Ok(crate::local_api::Discovered::Absent) => {
@@ -1170,6 +1175,70 @@ fn extract_query_param(path: &str, key: &str) -> Option<String> {
     None
 }
 
+fn handle_history(stream: &mut TcpStream, path: &str, host: &str) {
+    let limit = extract_query_param(path, "limit")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(100)
+        .clamp(1, 200);
+    let Ok(dir) = crate::app_paths::support_dir() else {
+        write_json(stream, 500, r#"{"error":"history-path-unavailable"}"#);
+        return;
+    };
+    let history_path = dir.join("history.json");
+    let retention = crate::app_settings::AppSettings::read()
+        .map(|s| s.history_retention)
+        .unwrap_or_default();
+    let now_ms = crate::history::now_ms();
+    let entries = match crate::history::read_snapshot(&history_path) {
+        Ok(entries) => entries,
+        Err(err) => {
+            write_json(
+                stream,
+                500,
+                &serde_json::json!({ "error": "history-read-failed", "detail": err.to_string() })
+                    .to_string(),
+            );
+            return;
+        }
+    };
+    let items = serialize_history_items(&entries, retention, now_ms, limit);
+    let out = serde_json::json!({
+        "host": host,
+        "items": items,
+    })
+    .to_string();
+    write_json(stream, 200, &out);
+}
+
+fn serialize_history_items(
+    entries: &[crate::history::HistoryEntry],
+    retention: crate::history::HistoryRetention,
+    now_ms: u64,
+    limit: usize,
+) -> Vec<serde_json::Value> {
+    let cutoff = retention.cutoff(now_ms);
+    let mut filtered: Vec<&crate::history::HistoryEntry> = entries
+        .iter()
+        .filter(|e| !e.cancelled)
+        .filter(|e| !e.final_text.trim().is_empty())
+        .filter(|e| cutoff.is_none_or(|min_ts| e.timestamp_ms >= min_ts))
+        .collect();
+    filtered.sort_by(|a, b| b.timestamp_ms.cmp(&a.timestamp_ms).then_with(|| b.id.cmp(&a.id)));
+    filtered
+        .into_iter()
+        .take(limit)
+        .map(|e| {
+            serde_json::json!({
+                "id": format!("pc-{}", e.id),
+                "text": e.final_text,
+                "timestamp_ms": e.timestamp_ms,
+                "model": e.model,
+                "app": e.application,
+            })
+        })
+        .collect()
+}
+
 pub fn append_default_model(path: &str, model_id: &str) -> String {
     if path.contains("model=") {
         return path.to_owned();
@@ -1443,5 +1512,41 @@ mod tests {
         assert_eq!(json3["status"], "approved");
         assert_eq!(json3["url"], "http://100.117.77.84:7842");
         assert_eq!(json3["lan_url"], format!("http://127.0.0.1:{}", addr.port()));
+    }
+
+    #[test]
+    fn history_serialization_filters_cancelled_and_sorts_newest_first() {
+        use crate::history::{HistoryEntry, HistoryKind, HistoryRetention};
+        let make = |id: u64, ts: u64, text: &str, cancelled: bool| HistoryEntry {
+            cancelled,
+            id,
+            timestamp_ms: ts,
+            kind: HistoryKind::Dictation,
+            raw_text: text.into(),
+            final_text: text.into(),
+            ocr_prompt: None,
+            application: Some("Chrome".into()),
+            processing: None,
+            audio_ms: 1000,
+            inference_ms: 200,
+            total_ms: 1200,
+            recording_bytes: 0,
+            model: Some("Whisper large-v3-turbo".into()),
+            language: None,
+            text_ms: None,
+            versions: Vec::new(),
+        };
+        let entries = vec![
+            make(1, 1000, "older", false),
+            make(2, 2000, "cancelled entry", true),
+            make(3, 3000, "newest", false),
+            make(4, 4000, "   ", false),
+        ];
+        let items = serialize_history_items(&entries, HistoryRetention::Forever, 5000, 10);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["id"], "pc-3");
+        assert_eq!(items[0]["text"], "newest");
+        assert_eq!(items[1]["id"], "pc-1");
+        assert_eq!(items[1]["text"], "older");
     }
 }

@@ -30,6 +30,11 @@ internal sealed interface BridgeHealth {
     data class Failed(val reason: String) : BridgeHealth
 }
 
+internal sealed interface DesktopHistoryResult {
+    data class Ok(val host: String, val items: List<DictationHistoryItem>) : DesktopHistoryResult
+    data class Failed(val reason: String) : DesktopHistoryResult
+}
+
 /** HTTP client for desktop Hex Tailscale bridge and optional ElevenLabs Scribe v2 fallback.
  * Uses only Android's built-in HttpURLConnection (zero extra dependencies). */
 internal object RemoteSpeechClient {
@@ -205,6 +210,57 @@ internal object RemoteSpeechClient {
         out.write(wav)
         out.write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
         return out.toByteArray()
+    }
+
+    fun fetchDesktopHistory(baseUrl: String, token: String, limit: Int = 100): DesktopHistoryResult {
+        val clean = baseUrl.trim().trimEnd('/')
+        if (!isAllowedBridgeUrl(clean)) {
+            return DesktopHistoryResult.Failed("Invalid server URL")
+        }
+        val cleanToken = sanitizeHeaderToken(token)
+        var conn: HttpURLConnection? = null
+        return try {
+            val clamped = limit.coerceIn(1, 200)
+            conn = (URL("$clean/history?limit=$clamped").openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+                connectTimeout = BRIDGE_CONNECT_TIMEOUT_MS
+                readTimeout = 8_000
+                if (cleanToken.isNotEmpty()) setRequestProperty("Authorization", "Bearer $cleanToken")
+            }
+            val code = conn.responseCode
+            val body = readResponseBody(conn)
+            if (code !in 200..299) {
+                return DesktopHistoryResult.Failed(if (code == 401) "Auth token rejected" else "HTTP $code")
+            }
+            val json = JSONObject(body)
+            val host = json.optString("host").trim().ifEmpty { "PC" }
+            val arr = json.optJSONArray("items") ?: JSONArray()
+            val items = buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val text = obj.optString("text").trim()
+                    if (text.isEmpty()) continue
+                    val app = obj.optString("app").trim().takeIf { it.isNotEmpty() }
+                    val model = obj.optString("model").trim().takeIf { it.isNotEmpty() }
+                    val detail = listOfNotNull(app, model).joinToString(" · ").takeIf { it.isNotEmpty() }
+                    add(
+                        DictationHistoryItem(
+                            id = obj.optString("id").ifBlank { "pc-$i" },
+                            text = text,
+                            timestampMs = obj.optLong("timestamp_ms", 0L),
+                            source = HistorySource.DesktopPc,
+                            detail = detail,
+                        )
+                    )
+                }
+            }
+            DesktopHistoryResult.Ok(host = host, items = items)
+        } catch (e: Exception) {
+            DesktopHistoryResult.Failed(e.message ?: "PC unreachable")
+        } finally {
+            conn?.disconnect()
+        }
     }
 
     private fun readResponseBody(conn: HttpURLConnection): String {

@@ -90,7 +90,7 @@ import ly.anoma.hex.words.WordsRows
 import ly.anoma.hex.words.WordsStore
 
 private enum class Page(val title: Int) {
-    Home(R.string.app_name), Dictation(R.string.settings_dictation), PcGpu(R.string.pc_gpu_title), Keyboard(R.string.settings_keyboard), Privacy(R.string.settings_privacy),
+    Home(R.string.app_name), Dictation(R.string.settings_dictation), PcGpu(R.string.pc_gpu_title), History(R.string.history_title), Keyboard(R.string.settings_keyboard), Privacy(R.string.settings_privacy),
     Labs(R.string.settings_labs),
     Language(R.string.settings_dictation_language), Layout(R.string.settings_keyboard_layout), Height(R.string.settings_keyboard_height),
     Styles(R.string.settings_style),
@@ -263,6 +263,50 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     var discoveredPcs by remember { mutableStateOf<List<DiscoveredPc>>(emptyList()) }
     var pairWaiting by remember { mutableStateOf<PairStartResult.Waiting?>(null) }
     var pairMessage by remember { mutableStateOf<String?>(null) }
+    var historyFilter by remember { mutableStateOf(HistoryFilter.All) }
+    var phoneHistory by remember { mutableStateOf<List<DictationHistoryItem>>(emptyList()) }
+    var pcHistory by remember { mutableStateOf<List<DictationHistoryItem>>(emptyList()) }
+    var historyLoadingPc by remember { mutableStateOf(false) }
+    var historyPcError by remember { mutableStateOf<String?>(null) }
+    var copiedHistoryId by remember { mutableStateOf<String?>(null) }
+
+    fun refreshUnifiedHistory() {
+        phoneHistory = DictationHistoryStore.list(context)
+        val url = speech.remoteBridgeUrl.trim()
+        val token = speech.remoteBridgeToken.trim()
+        if (url.isBlank() || token.isBlank()) {
+            pcHistory = emptyList()
+            historyPcError = null
+            historyLoadingPc = false
+            return
+        }
+        if (historyLoadingPc) return
+        historyLoadingPc = true
+        historyPcError = null
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread {
+            val res = RemoteSpeechClient.fetchDesktopHistory(url, token)
+            handler.post {
+                historyLoadingPc = false
+                when (res) {
+                    is DesktopHistoryResult.Ok -> {
+                        pcHistory = res.items
+                        historyPcError = null
+                    }
+                    is DesktopHistoryResult.Failed -> {
+                        historyPcError = res.reason
+                    }
+                }
+            }
+        }.start()
+    }
+
+    LaunchedEffect(page, speech.remoteBridgeUrl, speech.remoteBridgeToken) {
+        if (page == Page.History) {
+            copiedHistoryId = null
+            refreshUnifiedHistory()
+        }
+    }
 
     fun probePcGpu(url: String = speech.remoteBridgeUrl, token: String = speech.remoteBridgeToken) {
         if (url.isBlank()) {
@@ -1047,6 +1091,14 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             SectionHeader(stringResource(R.string.section_home_app_keyboard))
                             Card {
                                 IconEntry(
+                                    iconRes = R.drawable.ic_history,
+                                    title = stringResource(R.string.history_title),
+                                    note = stringResource(R.string.home_nav_history_note),
+                                    value = "›",
+                                    action = { open(Page.History) }
+                                )
+                                Rule()
+                                IconEntry(
                                     iconRes = R.drawable.ic_keyboard,
                                     title = stringResource(R.string.settings_keyboard),
                                     note = stringResource(R.string.home_nav_keyboard_note),
@@ -1673,6 +1725,177 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                             onValueChange = { elevenLabsKeyDraft = it; speech.elevenLabsApiKey = it },
                                             secret = true
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Page.History -> {
+                        val hasPairedPc = speech.remoteBridgeUrl.isNotBlank() && speech.remoteBridgeToken.isNotBlank()
+                        val filteredItems = remember(phoneHistory, pcHistory, historyFilter) {
+                            DictationHistoryStore.mergeAndFilter(phoneHistory, pcHistory, historyFilter)
+                        }
+                        val filterOptions = listOf(
+                            HistoryFilter.All to stringResource(R.string.history_filter_all),
+                            HistoryFilter.Phone to stringResource(R.string.history_filter_phone),
+                            HistoryFilter.Pc to stringResource(R.string.history_filter_pc),
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SegmentedToggle(
+                                options = filterOptions,
+                                selected = historyFilter,
+                                onSelect = { historyFilter = it }
+                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                PillButton(
+                                    text = stringResource(if (historyLoadingPc) R.string.history_refreshing else R.string.history_refresh),
+                                    primary = false,
+                                    enabled = !historyLoadingPc,
+                                    mod = Modifier.weight(1f)
+                                ) { refreshUnifiedHistory() }
+                                if (phoneHistory.isNotEmpty() && historyFilter != HistoryFilter.Pc) {
+                                    PillButton(
+                                        text = stringResource(R.string.history_clear_phone),
+                                        primary = false,
+                                        mod = Modifier.weight(1f)
+                                    ) {
+                                        DictationHistoryStore.clear(context)
+                                        phoneHistory = emptyList()
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!hasPairedPc && historyFilter != HistoryFilter.Phone) {
+                            Card {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Label(
+                                        stringResource(R.string.history_pc_not_paired),
+                                        size = 13,
+                                        muted = true,
+                                        lines = 2,
+                                        mod = Modifier.weight(1f)
+                                    )
+                                    PillButton(
+                                        text = stringResource(R.string.pc_gpu_connect),
+                                        primary = true
+                                    ) { pcGpuParent = Page.History; open(Page.PcGpu) }
+                                }
+                            }
+                        } else if (historyPcError != null && historyFilter != HistoryFilter.Phone) {
+                            Card {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(HexLedAmber))
+                                    Label(
+                                        stringResource(R.string.history_pc_offline, historyPcError!!),
+                                        size = 12,
+                                        muted = true,
+                                        lines = 2
+                                    )
+                                }
+                            }
+                        }
+
+                        if (filteredItems.isEmpty()) {
+                            Card {
+                                Box(Modifier.fillMaxWidth().padding(20.dp)) {
+                                    val emptyText = when (historyFilter) {
+                                        HistoryFilter.All -> stringResource(R.string.history_empty_all)
+                                        HistoryFilter.Phone -> stringResource(R.string.history_empty_phone)
+                                        HistoryFilter.Pc -> stringResource(R.string.history_empty_pc)
+                                    }
+                                    Label(emptyText, size = 14, muted = true, lines = 3)
+                                }
+                            }
+                        } else {
+                            Card {
+                                filteredItems.forEachIndexed { idx, item ->
+                                    if (idx > 0) Rule()
+                                    val badgeText = when (item.source) {
+                                        HistorySource.PhoneLocal -> stringResource(R.string.history_source_phone)
+                                        HistorySource.PhonePcGpu -> stringResource(R.string.history_source_phone_gpu)
+                                        HistorySource.PhoneCloud -> stringResource(R.string.history_source_phone_cloud)
+                                        HistorySource.DesktopPc -> stringResource(R.string.history_source_pc)
+                                    }
+                                    val isCopied = copiedHistoryId == item.id
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clickable(role = Role.Button) {
+                                                val cm = context.getSystemService(ClipboardManager::class.java)
+                                                cm?.setPrimaryClip(hexClip("Hex dictation", item.text))
+                                                copiedHistoryId = item.id
+                                            }
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Box(
+                                                    Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(
+                                                            if (item.source == HistorySource.DesktopPc)
+                                                                colorResource(R.color.ink).copy(alpha = 0.10f)
+                                                            else
+                                                                colorResource(R.color.page)
+                                                        )
+                                                        .border(1.dp, colorResource(R.color.rule), RoundedCornerShape(6.dp))
+                                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                                ) {
+                                                    BasicText(
+                                                        badgeText,
+                                                        style = TextStyle(
+                                                            fontFamily = FontFamily.Monospace,
+                                                            fontSize = 10.5.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = colorResource(R.color.ink)
+                                                        )
+                                                    )
+                                                }
+                                                if (!item.detail.isNullOrBlank()) {
+                                                    BasicText(
+                                                        item.detail,
+                                                        style = TextStyle(
+                                                            fontSize = 11.5.sp,
+                                                            color = colorResource(R.color.quiet)
+                                                        ),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            BasicText(
+                                                if (isCopied) stringResource(R.string.history_copied) else formatRelativeTime(item.timestampMs),
+                                                style = TextStyle(
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = if (isCopied) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = if (isCopied) HexLedGreen else colorResource(R.color.quiet)
+                                                )
+                                            )
+                                        }
+                                        Label(item.text, size = 14, lines = 5)
                                     }
                                 }
                             }
@@ -2307,5 +2530,20 @@ private fun PracticeCard(practice: String, mod: Modifier = Modifier, change: (St
                 maxLines = 4
             )
         }
+    }
+}
+
+private fun formatRelativeTime(timestampMs: Long): String {
+    if (timestampMs <= 0L) return ""
+    val diffMs = (System.currentTimeMillis() - timestampMs).coerceAtLeast(0L)
+    val mins = diffMs / 60_000L
+    val hours = mins / 60L
+    val days = hours / 24L
+    return when {
+        mins < 1L -> "now"
+        mins < 60L -> "${mins}m"
+        hours < 24L -> "${hours}h"
+        days < 7L -> "${days}d"
+        else -> java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault()).format(java.util.Date(timestampMs))
     }
 }
