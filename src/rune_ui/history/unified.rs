@@ -696,7 +696,7 @@ pub(super) fn view(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> (Vec<El>, El) {
     });
     let detail = match picked {
         Some(entry) => file_detail(ui, p, entry),
-        None if chosen => detail(ui, p, layer),
+        None if chosen => detail(ui, p, ui.history.selected, layer),
         // Nothing matches: said once, where a meeting search says it.
         None if n == 0 => ld::empty_state(
             p,

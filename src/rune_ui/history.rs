@@ -37,12 +37,46 @@ use self::audio::copy_audio;
 pub(super) use self::stats::modal as stats_modal;
 use super::output::preview;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum SourceFilter {
+    #[default]
+    All,
+    Pc,
+    Mobile,
+}
+
+impl SourceFilter {
+    const ALL: [Self; 3] = [Self::All, Self::Pc, Self::Mobile];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => tr("All"),
+            Self::Pc => tr("PC"),
+            Self::Mobile => tr("Mobile"),
+        }
+    }
+
+    fn matches(self, entry: &HistoryEntry) -> bool {
+        let mobile = is_mobile_entry(entry);
+        match self {
+            Self::All => true,
+            Self::Pc => !mobile,
+            Self::Mobile => mobile,
+        }
+    }
+}
+
+fn is_mobile_entry(entry: &HistoryEntry) -> bool {
+    entry.application.as_deref() == Some(crate::mobile_bridge::MOBILE_HISTORY_APP)
+}
+
 #[derive(Default)]
 pub(super) struct HistoryPane {
     #[cfg(hex_capture)]
     pub(super) unified: unified::Pane,
     store: Option<History>,
     pub(super) entries: Vec<HistoryEntry>,
+    pub(super) source_filter: SourceFilter,
     pub(super) search: TextEdit,
     /// The query the entries were loaded for.
     searched: String,
@@ -384,6 +418,14 @@ impl HistoryPane {
                 ),
                 rewritten,
                 entry(
+                    4,
+                    2,
+                    HistoryKind::Dictation,
+                    "Dictated from my phone over Tailscale using this PC's RTX GPU.",
+                    "Dictated from my phone over Tailscale using this PC's RTX GPU.",
+                    Some(crate::mobile_bridge::MOBILE_HISTORY_APP),
+                ),
+                entry(
                     1,
                     180,
                     HistoryKind::Dictation,
@@ -392,7 +434,7 @@ impl HistoryPane {
                     Some("Firefox"),
                 ),
             ],
-            selected: Some(2),
+            selected: Some(4),
             typing_wpm: crate::app_settings::DEFAULT_TYPING_WPM,
             ..Self::default()
         }
@@ -807,60 +849,105 @@ pub(super) fn pane(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> (Vec<El>, El) {
         ));
     }
     let searching = !pane.searched.trim().is_empty();
-    let body = match empty(ui, p).filter(|_| !searching) {
+    let visible_entries: Vec<&HistoryEntry> = pane
+        .entries
+        .iter()
+        .filter(|e| pane.source_filter.matches(e))
+        .collect();
+    let effective_selected = pane
+        .selected
+        .filter(|id| visible_entries.iter().any(|e| e.id == *id))
+        .or_else(|| visible_entries.first().map(|e| e.id));
+    let body = match empty(ui, p).filter(|_| !searching && pane.source_filter == SourceFilter::All)
+    {
         Some(empty) => empty,
         None => {
             let mut list = col().key("history-list").label(tr("History"));
-            let count = pane.entries.len();
-            let mut rows = pane
-                .entries
-                .iter()
-                .map(|e| (e, pane.is_selected(e.id)))
-                .enumerate()
-                .peekable();
-            let mut selected_above = false;
-            while let Some((index, (entry, selected))) = rows.next() {
-                let id = entry.id;
-                let mut meta = tr(entry.kind.label()).to_string();
-                if entry.cancelled {
-                    meta.push_str(" · ");
-                    meta.push_str(tr("Cancelled"));
-                } else if let Some(application) = &entry.application {
-                    meta.push_str(" · ");
-                    meta.push_str(application);
-                }
-                let primary = pane.selected == Some(id);
-                let selected_below = rows.peek().is_some_and(|(_, (_, selected))| *selected);
+            let count = visible_entries.len();
+            if count == 0 {
+                let empty_msg = match pane.source_filter {
+                    SourceFilter::Mobile => {
+                        tr("No mobile dictations yet. Dictate on PEX Android with PC GPU enabled.")
+                    }
+                    SourceFilter::Pc => tr("No PC dictations match this filter."),
+                    SourceFilter::All => tr("No dictations match."),
+                };
                 list = list.child(
-                    ld::item_with_press(
-                        p,
-                        Item {
-                            key: format!("history-entry{id}"),
-                            title: entry.final_text.replace('\n', " "),
-                            meta,
-                            meta_ink: None,
-                            time: event_age(entry.timestamp_ms),
-                            hover: vec![copy_action(ui, p, id, true)],
-                            selected,
-                        },
-                        move |row| {
-                            let row = if selected && (selected_above || selected_below) {
-                                let top = if selected_above { 0.0 } else { p.k.radius.md };
-                                let bottom = if selected_below { 0.0 } else { p.k.radius.md };
-                                row.corners([top, top, bottom, bottom])
-                            } else {
-                                row
-                            };
-                            selection::gesture(row, id, primary)
-                        },
-                    )
-                    .position_in_set(index + 1, count),
+                    col()
+                        .key("history-filter-empty")
+                        .px(12.0)
+                        .py(20.0)
+                        .child(
+                            text(empty_msg)
+                                .font(p.k.ty.text_xsmall)
+                                .color(p.muted())
+                                .wrap(),
+                        ),
                 );
-                selected_above = selected;
+            } else {
+                let mut rows = visible_entries
+                    .iter()
+                    .map(|e| {
+                        let sel = pane.is_selected(e.id)
+                            || (pane.selection.len() == 0 && effective_selected == Some(e.id));
+                        (*e, sel)
+                    })
+                    .enumerate()
+                    .peekable();
+                let mut selected_above = false;
+                while let Some((index, (entry, selected))) = rows.next() {
+                    let id = entry.id;
+                    let mobile = is_mobile_entry(entry);
+                    let mut meta = if mobile {
+                        "Mobile · PEX Android".to_owned()
+                    } else if let Some(application) = &entry.application {
+                        format!("PC · {application}")
+                    } else {
+                        format!("PC · {}", tr(entry.kind.label()))
+                    };
+                    if entry.cancelled {
+                        meta.push_str(" · ");
+                        meta.push_str(tr("Cancelled"));
+                    }
+                    let primary = effective_selected == Some(id);
+                    let selected_below = rows.peek().is_some_and(|(_, (_, selected))| *selected);
+                    list = list.child(
+                        ld::item_with_press(
+                            p,
+                            Item {
+                                key: format!("history-entry{id}"),
+                                title: entry.final_text.replace('\n', " "),
+                                meta,
+                                meta_ink: mobile.then(|| p.success()),
+                                time: event_age(entry.timestamp_ms),
+                                hover: vec![copy_action(ui, p, id, true)],
+                                selected,
+                            },
+                            move |row| {
+                                let row = if selected && (selected_above || selected_below) {
+                                    let top = if selected_above { 0.0 } else { p.k.radius.md };
+                                    let bottom = if selected_below { 0.0 } else { p.k.radius.md };
+                                    row.corners([top, top, bottom, bottom])
+                                } else {
+                                    row
+                                };
+                                selection::gesture(row, id, primary)
+                            },
+                        )
+                        .position_in_set(index + 1, count),
+                    );
+                    selected_above = selected;
+                }
             }
             let search = dispatch::search_field(ui, p);
-            let column = ld::list_column(p, search, "history-scroll", list);
-            ld::body(p, "history-body", column, detail(ui, p, layer))
+            let rail = source_filter_rail(ui, p);
+            let column = ld::list_column_with_rail(p, search, Some(rail), "history-scroll", list);
+            ld::body(
+                p,
+                "history-body",
+                column,
+                detail(ui, p, effective_selected, layer),
+            )
         }
     };
     (
@@ -981,12 +1068,72 @@ fn empty(ui: &Ui, p: Paint) -> Option<El> {
     })
 }
 
-fn detail(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
+fn source_filter_rail(ui: &Ui, p: Paint) -> El {
+    let active = ui.history.source_filter;
+    let total = ui.history.entries.len();
+    let mobile_count = ui
+        .history
+        .entries
+        .iter()
+        .filter(|e| is_mobile_entry(e))
+        .count();
+    let pc_count = total.saturating_sub(mobile_count);
+
+    let mut seg = row()
+        .key("history-source-filter")
+        .w_full()
+        .padding(2.0)
+        .gap(2.0)
+        .radius(p.k.radius.md)
+        .fill(p.k.c.bg_deep)
+        .border(p.hair, p.k.c.border_muted);
+
+    for filter in SourceFilter::ALL {
+        let selected = active == filter;
+        let count = match filter {
+            SourceFilter::All => total,
+            SourceFilter::Pc => pc_count,
+            SourceFilter::Mobile => mobile_count,
+        };
+        let label = format!("{} ({count})", filter.label());
+        let mut pill = row()
+            .key(format!("filter-{filter:?}"))
+            .role("button")
+            .grow(1.0)
+            .h(24.0)
+            .center()
+            .radius(p.k.radius.sm)
+            .on_press(move |ui: &mut Ui| {
+                ui.history.source_filter = filter;
+                ui.history.selection.clear();
+            })
+            .child(
+                text(label)
+                    .font(p.k.ty.text_xsmall)
+                    .color(if selected {
+                        p.k.c.text_strong
+                    } else {
+                        p.muted()
+                    }),
+            );
+        if selected {
+            pill = pill
+                .fill(p.k.c.bg_base)
+                .border(p.hair, p.k.c.border_base);
+        } else {
+            pill = pill.hover(p.k.c.hover);
+        }
+        seg = seg.child(pill);
+    }
+    seg
+}
+
+fn detail(ui: &Ui, p: Paint, selected_id: Option<u64>, layer: &mut Vec<El>) -> El {
     let pane = &ui.history;
     if pane.selection.len() >= 2 {
         return selection::card(ui, p);
     }
-    let Some(entry) = pane.selected.and_then(|id| pane.entry(id)) else {
+    let Some(entry) = selected_id.and_then(|id| pane.entry(id)) else {
         return empty(ui, p).unwrap_or_else(|| {
             ld::empty_state(
                 p,
@@ -1045,11 +1192,20 @@ fn detail(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
         body = body.child(actions::compare(p, entry));
     } else {
         body = body.child(
-            text(entry.final_text.clone())
-                .key("final")
-                .font(p.k.ty.body)
-                .color(p.text())
-                .wrap(),
+            col()
+                .key("final-card")
+                .w_full()
+                .padding(16.0)
+                .radius(p.k.radius.lg)
+                .fill(p.k.c.bg_base)
+                .border(p.hair, p.k.c.border_muted)
+                .child(
+                    text(entry.final_text.clone())
+                        .key("final")
+                        .font(p.k.ty.body)
+                        .color(p.text())
+                        .wrap(),
+                ),
         );
     }
     if changed && !comparing {
@@ -1138,12 +1294,17 @@ fn detail(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
             },
         ));
     }
+    let detail_heading = if is_mobile_entry(entry) {
+        tr("Mobile · PEX Android")
+    } else {
+        tr("PC · Dictation")
+    };
     col()
         .key("history-detail")
         .grow(1.0)
         .shrink()
         .child(ld::card_header(
-            ld::card_title(p, tr(entry.kind.label())),
+            ld::card_title(p, detail_heading),
             vec![ld::meta_text(p, &event_age(entry.timestamp_ms))],
             actions,
         ))
