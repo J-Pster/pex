@@ -137,6 +137,7 @@ class MainActivity : ComponentActivity() {
         refresh()
         ModelStore.small.refresh(this)
         ModelStore.largeTurbo.refresh(this)
+        ModelStore.parakeetV3.refresh(this)
         ModelStore.english.refresh(this)
         setContent {
             HexTheme {

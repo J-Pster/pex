@@ -584,4 +584,34 @@
     <string name="bubble_custom_auto_paste">Auto-paste into field</string>
     <string name="bubble_custom_auto_copy">Auto-copy to clipboard</string>
     <string name="bubble_custom_haptics">Haptic feedback</string>
+
+    <!-- Dedicated PC GPU page & connection guard -->
+    <string name="pc_gpu_title">PC GPU</string>
+    <string name="pc_gpu_subtitle">Transcribe over Tailscale using your PC’s Hex GPU.</string>
+    <string name="pc_gpu_enable">Use PC GPU</string>
+    <string name="pc_gpu_status_connected">Connected · %1$s</string>
+    <string name="pc_gpu_status_checking">Checking connection…</string>
+    <string name="pc_gpu_status_offline">Offline · %1$s</string>
+    <string name="pc_gpu_status_not_configured">Not connected</string>
+    <string name="pc_gpu_tile_connect">PC GPU off · Set up ›</string>
+    <string name="pc_gpu_tile_offline">PC GPU offline · Fix ›</string>
+    <string name="pc_gpu_needs_url">Enter your PC’s Tailscale URL below first.</string>
+    <string name="pc_gpu_backup_title">Backup when PC GPU is offline</string>
+
+    <!-- Device Hardware Advisor & NVIDIA Parakeet v3 -->
+    <string name="advisor_title">Device Hardware Advisor</string>
+    <string name="advisor_tier_flagship">Flagship · 12 GB+</string>
+    <string name="advisor_tier_standard">Standard · 8 GB+</string>
+    <string name="advisor_tier_compact">Compact · 6 GB</string>
+    <string name="advisor_best_badge">Best for device</string>
+    <string name="advisor_recommended_line">Recommended: %1$s</string>
+    <string name="model_parakeet_v3_name">NVIDIA Parakeet TDT 0.6B v3 (740 MB)</string>
+    <string name="model_parakeet_v3_available">25 EU languages incl. PT, EN, ES · ultra-fast on-device with auto punctuation.</string>
+    <string name="model_parakeet_v3_ready_selected">Active on this phone, even offline</string>
+    <string name="model_parakeet_v3_ready_unselected">Downloaded. Tap to use for dictation.</string>
+    <string name="model_parakeet_v3_loading">Downloading 740 MB · %1$d%%</string>
+    <string name="model_parakeet_v3_waiting_wifi">740 MB. Starts by itself on Wi-Fi.</string>
+    <string name="model_parakeet_v3_stopped">Download stopped. Tap Try again.</string>
+    <string name="model_parakeet_v3_no_connection">No connection. Tap Try again.</string>
+    <string name="model_parakeet_v3_no_space">Not enough storage for 740 MB.</string>
 </resources>

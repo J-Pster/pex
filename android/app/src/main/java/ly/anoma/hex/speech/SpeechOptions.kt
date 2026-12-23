@@ -8,14 +8,24 @@ import java.util.Locale
 
 internal enum class Style { Polished, Casual, Notes, Verbatim }
 
-/** Which local Whisper model Hex loads when transcribing on device. */
+/** Which local speech model Hex loads when transcribing on device. */
 internal enum class LocalWhisperModel(val id: String) {
     Small("small"),
+    ParakeetV3("parakeet_v3"),
     LargeV3Turbo("large_v3_turbo");
 
     companion object {
+        /** The 25 European languages supported by NVIDIA Parakeet TDT 0.6B v3. */
+        val PARAKEET_V3_CODES = setOf(
+            "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it",
+            "lv", "lt", "mt", "pl", "pt", "ro", "ru", "sk", "sl", "es", "sv", "uk"
+        )
+
         fun matching(id: String?): LocalWhisperModel =
             entries.firstOrNull { it.id == id } ?: Small
+
+        fun parakeetV3Supports(options: SpeechOptions): Boolean =
+            !options.translate && options.languages.all { it.code in PARAKEET_V3_CODES }
     }
 }
 /** A keyboard layout's language: its keys, accents and typing model. Dictation languages are
