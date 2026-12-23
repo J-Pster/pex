@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ly.anoma.hex.bubble.BubblePreferences
 import ly.anoma.hex.bubble.BubbleStatus
+import ly.anoma.hex.bubble.DotScopeField
 import java.util.Locale
 import kotlin.math.abs
 import ly.anoma.hex.diagnostics.DiagnosticsPage
@@ -648,6 +649,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                             Label(stringResource(R.string.home_cancel), size = 13, muted = true)
                                         }
                                     }
+                                }
+                                if (phase != SpeechPhase.Idle) {
+                                    DotScopeStrip(processing = phase == SpeechPhase.Transcribing)
                                 }
                                 if (transcript.isNotEmpty()) {
                                     Rule()
@@ -1806,6 +1810,75 @@ private fun reflow(lines: List<String>) = buildString {
         if (i == lines.lastIndex) break
         val ends = line.last() in ".:;!?)" || line.substringAfterLast(' ').startsWith("http")
         append(if (ends) "\n" else " ")
+    }
+}
+
+/** Compact Compose Dot Scope indicator inside Home's Live Dictation Strip, matching Hex Desktop's Dot Scope. */
+@Composable
+private fun DotScopeStrip(processing: Boolean) {
+    val scope = remember { DotScopeField(columns = 35, rows = 7) }
+    var frameTick by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(processing) {
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { now ->
+                val dt = if (lastNanos == 0L) 1f / 60f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNanos = now
+                val syntheticLevel = if (processing) 0f else {
+                    val t = (now / 1_000_000_000.0).toFloat()
+                    (0.32f + 0.35f * kotlin.math.sin(t * 5.2f) * kotlin.math.sin(t * 2.1f)).coerceIn(0.12f, 0.78f)
+                }
+                scope.step(
+                    dt,
+                    syntheticLevel,
+                    if (processing) DotScopeField.Mode.Processing else DotScopeField.Mode.Recording
+                )
+                frameTick = now
+            }
+        }
+    }
+    val ink = colorResource(R.color.ink)
+    val restDot = colorResource(R.color.quiet).copy(alpha = 0.25f)
+    Canvas(
+        Modifier.fillMaxWidth()
+            .height(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(colorResource(R.color.page))
+            .border(1.dp, colorResource(R.color.rule).copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        // Observe frameTick to trigger redraw every vsync
+        @Suppress("UNUSED_EXPRESSION")
+        frameTick
+        val cols = scope.columns
+        val rows = scope.rows
+        val pitchX = if (cols > 1) size.width / (cols - 1) else size.width
+        val pitchY = if (rows > 1) size.height / (rows - 1) else size.height
+        val baseR = kotlin.math.min(pitchX, pitchY) * 0.28f
+        for (r in 0 until rows) {
+            val y = r * pitchY
+            for (c in 0 until cols) {
+                val x = c * pitchX
+                val idx = r * cols + c
+                val b = scope.brightness[idx]
+                val fresh = scope.freshness[idx]
+                drawCircle(restDot, radius = baseR * 0.85f, center = androidx.compose.ui.geometry.Offset(x, y))
+                if (b > 0.04f) {
+                    if (b > 0.22f) {
+                        drawCircle(
+                            ink.copy(alpha = (b * 0.32f).coerceIn(0f, 0.36f)),
+                            radius = baseR * (1.75f + 0.55f * fresh),
+                            center = androidx.compose.ui.geometry.Offset(x, y)
+                        )
+                    }
+                    drawCircle(
+                        ink.copy(alpha = (0.18f + b * 0.82f).coerceIn(0f, 1f)),
+                        radius = baseR * (0.95f + 0.42f * fresh),
+                        center = androidx.compose.ui.geometry.Offset(x, y)
+                    )
+                }
+            }
+        }
     }
 }
 
