@@ -14,11 +14,18 @@ use color_eyre::eyre::{Result, eyre};
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_PORT: u16 = 7842;
+pub const DISCOVERY_PORT: u16 = 7843;
+const DISCOVERY_MAGIC: &[u8] = b"PEX_DISCOVER_V1";
 const MAX_AUDIO_BODY_BYTES: usize = 32 * 1024 * 1024;
+const MAX_PAIR_BODY_BYTES: usize = 4 * 1024;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_HEADERS: usize = 64;
 const MAX_PATH_BYTES: usize = 2 * 1024;
 const MAX_CONCURRENT_CLIENTS: usize = 8;
+const MAX_PENDING_PAIRS: usize = 4;
+const PAIR_TTL: Duration = Duration::from_secs(90);
+const PAIR_PEER_COOLDOWN: Duration = Duration::from_secs(5);
+const DISCOVERY_ADDR_REFRESH: Duration = Duration::from_secs(30);
 const STREAM_POLL_TIMEOUT: Duration = Duration::from_millis(500);
 const HEADER_DEADLINE: Duration = Duration::from_secs(5);
 const BODY_DEADLINE: Duration = Duration::from_secs(30);
@@ -87,6 +94,206 @@ pub enum BridgeRuntimeStatus {
 
 static SETTINGS_GENERATION: AtomicU64 = AtomicU64::new(1);
 static RUNTIME_STATUS: OnceLock<Mutex<BridgeRuntimeStatus>> = OnceLock::new();
+static PAIR_STORE: OnceLock<Mutex<PairStoreState>> = OnceLock::new();
+
+#[derive(Default)]
+struct PairStoreState {
+    entries: Vec<PairRequestEntry>,
+    last_request_by_peer: std::collections::HashMap<IpAddr, Instant>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PairDecision {
+    Pending,
+    Approved,
+    Denied,
+}
+
+#[derive(Clone, Debug)]
+struct PairRequestEntry {
+    id: String,
+    device_name: String,
+    code: String,
+    peer_ip: IpAddr,
+    created_at: Instant,
+    decision: PairDecision,
+}
+
+/// Snapshot of a pending mobile pairing request shown in the Desktop Mobile pane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairRequestView {
+    pub id: String,
+    pub device_name: String,
+    pub code: String,
+    pub peer_ip: String,
+}
+
+fn pair_store() -> &'static Mutex<PairStoreState> {
+    PAIR_STORE.get_or_init(|| Mutex::new(PairStoreState::default()))
+}
+
+fn clear_pair_store() {
+    if let Ok(mut guard) = pair_store().lock() {
+        guard.entries.clear();
+        guard.last_request_by_peer.clear();
+    }
+}
+
+fn prune_expired(entries: &mut Vec<PairRequestEntry>) {
+    let now = Instant::now();
+    entries.retain(|entry| now.saturating_duration_since(entry.created_at) < PAIR_TTL);
+}
+
+/// Returns all currently pending pairing requests awaiting Desktop approval.
+pub fn pending_pair_requests() -> Vec<PairRequestView> {
+    let Ok(mut guard) = pair_store().lock() else {
+        return Vec::new();
+    };
+    prune_expired(&mut guard.entries);
+    guard
+        .entries
+        .iter()
+        .filter(|entry| entry.decision == PairDecision::Pending)
+        .map(|entry| PairRequestView {
+            id: entry.id.clone(),
+            device_name: entry.device_name.clone(),
+            code: entry.code.clone(),
+            peer_ip: entry.peer_ip.to_string(),
+        })
+        .collect()
+}
+
+/// Approves a pending pairing request by id so the phone can claim the bridge URL & token once.
+pub fn approve_pair_request(id: &str) -> bool {
+    let Ok(mut guard) = pair_store().lock() else {
+        return false;
+    };
+    prune_expired(&mut guard.entries);
+    if let Some(entry) = guard
+        .entries
+        .iter_mut()
+        .find(|e| e.id == id && e.decision == PairDecision::Pending)
+    {
+        entry.decision = PairDecision::Approved;
+        return true;
+    }
+    false
+}
+
+/// Denies a pending pairing request by id.
+pub fn deny_pair_request(id: &str) -> bool {
+    let Ok(mut guard) = pair_store().lock() else {
+        return false;
+    };
+    prune_expired(&mut guard.entries);
+    if let Some(entry) = guard
+        .entries
+        .iter_mut()
+        .find(|e| e.id == id && e.decision == PairDecision::Pending)
+    {
+        entry.decision = PairDecision::Denied;
+        return true;
+    }
+    false
+}
+
+/// Best-effort human-readable hostname for this PC.
+pub fn host_name() -> String {
+    if let Ok(name) = std::fs::read_to_string("/etc/hostname") {
+        let trimmed = name.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+    for var in ["HOSTNAME", "COMPUTERNAME"] {
+        if let Ok(val) = std::env::var(var) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
+    }
+    "PEX Desktop".to_owned()
+}
+
+/// Builds the `pex://pair?...` URI encoded in the Desktop QR code.
+pub fn build_pair_qr_payload(url: &str, token: &str) -> String {
+    let host = host_name();
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("url", url.trim());
+    query.append_pair("token", token.trim());
+    query.append_pair("host", &host);
+    format!("pex://pair?{}", query.finish())
+}
+
+/// Encodes `payload` into a square boolean matrix `(width, dark_modules)` for rendering a QR code.
+pub fn qr_matrix(payload: &str) -> Option<(usize, Vec<bool>)> {
+    let code = qrcode::QrCode::new(payload.as_bytes()).ok()?;
+    let width = code.width();
+    let modules = code
+        .to_colors()
+        .into_iter()
+        .map(|c| c == qrcode::Color::Dark)
+        .collect();
+    Some((width, modules))
+}
+
+fn sanitize_device_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "Android phone".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn generate_pair_id_and_code() -> Result<(String, String)> {
+    let mut bytes = [0u8; 20];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| eyre!("could not generate pairing id: {error}"))?;
+    let mut id = String::with_capacity(32);
+    for b in &bytes[..16] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut id, "{b:02x}");
+    }
+    let raw_num = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]) % 1_000_000;
+    let code = format!("{:03}-{:03}", raw_num / 1000, raw_num % 1000);
+    Ok((id, code))
+}
+
+fn notify_desktop_pair_request(device_name: &str, code: &str) {
+    let title = format!("PEX Mobile pairing · {code}");
+    let body = format!("{device_name} wants to connect. Open Hex → Mobile to approve.");
+    let _ = thread::Builder::new()
+        .name("hex-pair-notify".to_owned())
+        .spawn(move || {
+            #[cfg(target_os = "linux")]
+            {
+                let _ = Command::new("notify-send")
+                    .args([
+                        "--app-name=PEX",
+                        "--urgency=normal",
+                        "--expire-time=15000",
+                        "--",
+                        &title,
+                        &body,
+                    ])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = (title, body);
+            }
+        });
+}
 
 fn status_cell() -> &'static Mutex<BridgeRuntimeStatus> {
     RUNTIME_STATUS.get_or_init(|| Mutex::new(BridgeRuntimeStatus::Stopped))
@@ -288,6 +495,11 @@ impl Drop for ActiveClientGuard {
 fn supervisor_loop(shutdown: &'static AtomicBool, stop: Arc<AtomicBool>) {
     let mut active_cfg: Option<MobileBridgeSettings> = None;
     let mut listener: Option<TcpListener> = None;
+    let mut discovery_sock: Option<UdpSocket> = None;
+    let mut cached_preferred_url = String::new();
+    let mut cached_lan_ip = String::new();
+    let mut last_addr_refresh: Option<Instant> = None;
+    let host = host_name();
     let mut last_gen = 0u64;
     let mut polls_since_reload = 0u32;
     let active_clients = Arc::new(AtomicUsize::new(0));
@@ -301,7 +513,9 @@ fn supervisor_loop(shutdown: &'static AtomicBool, stop: Arc<AtomicBool>) {
                 Ok(settings) => {
                     let loaded = settings.mobile_bridge;
                     if active_cfg.as_ref() != Some(&loaded) {
+                        clear_pair_store();
                         listener = None;
+                        discovery_sock = None;
                         if loaded.enabled && !loaded.token.trim().is_empty() {
                             let port = loaded.effective_port();
                             match TcpListener::bind(("0.0.0.0", port)) {
@@ -309,6 +523,14 @@ fn supervisor_loop(shutdown: &'static AtomicBool, stop: Arc<AtomicBool>) {
                                     let _ = sock.set_nonblocking(true);
                                     listener = Some(sock);
                                     set_runtime_status(BridgeRuntimeStatus::Running { port });
+                                    if let Ok(udp) = UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT)) {
+                                        let _ = udp.set_nonblocking(true);
+                                        discovery_sock = Some(udp);
+                                    }
+                                    let detected = detect_network_address();
+                                    cached_preferred_url = format!("http://{}:{port}", detected.ip);
+                                    cached_lan_ip = detect_lan_ipv4().unwrap_or(detected.ip);
+                                    last_addr_refresh = Some(Instant::now());
                                 }
                                 Err(err) => {
                                     set_runtime_status(BridgeRuntimeStatus::Error(format!(
@@ -332,6 +554,33 @@ fn supervisor_loop(shutdown: &'static AtomicBool, stop: Arc<AtomicBool>) {
         }
         polls_since_reload += 1;
 
+        if let (Some(udp), Some(cfg)) = (&discovery_sock, &active_cfg) {
+            if last_addr_refresh.is_none_or(|t| t.elapsed() >= DISCOVERY_ADDR_REFRESH) {
+                let port = cfg.effective_port();
+                let detected = detect_network_address();
+                cached_preferred_url = format!("http://{}:{port}", detected.ip);
+                cached_lan_ip = detect_lan_ipv4().unwrap_or(detected.ip);
+                last_addr_refresh = Some(Instant::now());
+            }
+            let mut buf = [0u8; 128];
+            while let Ok((len, peer)) = udp.recv_from(&mut buf) {
+                if is_allowed_peer(peer.ip())
+                    && buf[..len].starts_with(DISCOVERY_MAGIC)
+                {
+                    let reply = serde_json::json!({
+                        "protocol": "pex-bridge-v1",
+                        "host": host,
+                        "port": cfg.effective_port(),
+                        "lan_ip": cached_lan_ip,
+                        "preferred_url": cached_preferred_url,
+                        "version": env!("CARGO_PKG_VERSION"),
+                    })
+                    .to_string();
+                    let _ = udp.send_to(reply.as_bytes(), peer);
+                }
+            }
+        }
+
         if let (Some(sock), Some(cfg)) = (&listener, &active_cfg) {
             match sock.accept() {
                 Ok((mut stream, peer)) => {
@@ -343,11 +592,20 @@ fn supervisor_loop(shutdown: &'static AtomicBool, stop: Arc<AtomicBool>) {
                         continue;
                     };
                     let token = cfg.token.trim().to_owned();
+                    let preferred_url = cached_preferred_url.clone();
+                    let host_copy = host.clone();
                     if thread::Builder::new()
                         .name("hex-mobile-bridge-client".to_owned())
                         .spawn(move || {
                             let _guard = guard;
-                            handle_client(stream, peer, &token, shutdown);
+                            handle_client(
+                                stream,
+                                peer,
+                                &token,
+                                &preferred_url,
+                                &host_copy,
+                                shutdown,
+                            );
                         })
                         .is_err()
                     {
@@ -361,6 +619,7 @@ fn supervisor_loop(shutdown: &'static AtomicBool, stop: Arc<AtomicBool>) {
         }
         thread::sleep(Duration::from_millis(50));
     }
+    clear_pair_store();
     set_runtime_status(BridgeRuntimeStatus::Stopped);
 }
 
@@ -543,6 +802,8 @@ fn handle_client(
     mut stream: TcpStream,
     peer: SocketAddr,
     expected_token: &str,
+    preferred_url: &str,
+    host: &str,
     shutdown: &AtomicBool,
 ) {
     // Accepted sockets inherit non-blocking mode from the listener on macOS/Windows.
@@ -576,6 +837,19 @@ fn handle_client(
         Err(RequestReadError::Io) => return,
     };
 
+    let method = request.method.as_str();
+    let path = request.path.as_str();
+
+    // Unauthenticated LAN/Tailscale pairing flow (explicitly approved on Desktop).
+    if method == "POST" && (path == "/pair/request" || path.starts_with("/pair/request?")) {
+        handle_pair_request(&mut stream, peer.ip(), request, host, shutdown);
+        return;
+    }
+    if method == "GET" && path.starts_with("/pair/status") {
+        handle_pair_status(&mut stream, peer.ip(), path, preferred_url, expected_token, host);
+        return;
+    }
+
     let provided = request
         .authorization
         .as_deref()
@@ -605,9 +879,6 @@ fn handle_client(
             return;
         }
     };
-
-    let method = request.method.as_str();
-    let path = request.path.as_str();
 
     if method == "GET" && (path == "/health" || path.starts_with("/health?")) {
         let url = format!("{}/health", endpoint.url());
@@ -710,6 +981,193 @@ fn handle_client(
     }
 
     write_json(&mut stream, 404, r#"{"error":"not-found"}"#);
+}
+
+#[derive(Deserialize)]
+struct PairRequestBody {
+    #[serde(default)]
+    device_name: String,
+}
+
+fn handle_pair_request(
+    stream: &mut TcpStream,
+    peer_ip: IpAddr,
+    request: BridgeRequest,
+    host: &str,
+    shutdown: &AtomicBool,
+) {
+    let device_name = if let Some(content_length) = request.content_length {
+        if content_length > 0 {
+            let mut body = request.body_prefix;
+            if let Err(err) = read_body_bounded(
+                stream,
+                content_length,
+                &mut body,
+                shutdown,
+                MAX_PAIR_BODY_BYTES,
+                HEADER_DEADLINE,
+            ) {
+                let (code, msg) = match err {
+                    BodyReadError::TooLarge => (413, r#"{"error":"payload-too-large"}"#),
+                    BodyReadError::Deadline => (408, r#"{"error":"request-timeout"}"#),
+                    BodyReadError::Shutdown => (503, r#"{"error":"shutting-down"}"#),
+                    BodyReadError::Invalid => (400, r#"{"error":"bad-request"}"#),
+                };
+                write_json(stream, code, msg);
+                return;
+            }
+            serde_json::from_slice::<PairRequestBody>(&body)
+                .map(|b| sanitize_device_name(&b.device_name))
+                .unwrap_or_else(|_| "Android phone".to_owned())
+        } else {
+            "Android phone".to_owned()
+        }
+    } else {
+        "Android phone".to_owned()
+    };
+
+    let Ok((id, code)) = generate_pair_id_and_code() else {
+        write_json(stream, 500, r#"{"error":"pair-init-failed"}"#);
+        return;
+    };
+
+    {
+        let Ok(mut guard) = pair_store().lock() else {
+            write_json(stream, 500, r#"{"error":"pair-store-unavailable"}"#);
+            return;
+        };
+        let now = Instant::now();
+        prune_expired(&mut guard.entries);
+        guard
+            .last_request_by_peer
+            .retain(|_, last| now.saturating_duration_since(*last) < PAIR_PEER_COOLDOWN);
+        if guard.last_request_by_peer.contains_key(&peer_ip) {
+            write_json(stream, 429, r#"{"error":"pair-request-rate-limited"}"#);
+            return;
+        }
+        let has_existing_pending = guard
+            .entries
+            .iter()
+            .any(|e| e.peer_ip == peer_ip && e.decision == PairDecision::Pending);
+        let pending_count = guard
+            .entries
+            .iter()
+            .filter(|e| e.decision == PairDecision::Pending)
+            .count();
+        if !has_existing_pending && pending_count >= MAX_PENDING_PAIRS {
+            write_json(stream, 429, r#"{"error":"too-many-pairing-requests"}"#);
+            return;
+        }
+        // Replace any previous pending request from the same peer IP.
+        guard
+            .entries
+            .retain(|e| !(e.peer_ip == peer_ip && e.decision == PairDecision::Pending));
+        guard.last_request_by_peer.insert(peer_ip, now);
+        guard.entries.push(PairRequestEntry {
+            id: id.clone(),
+            device_name: device_name.clone(),
+            code: code.clone(),
+            peer_ip,
+            created_at: now,
+            decision: PairDecision::Pending,
+        });
+    }
+
+    notify_desktop_pair_request(&device_name, &code);
+    let out = serde_json::json!({
+        "request_id": id,
+        "code": code,
+        "host": host,
+        "expires_in": PAIR_TTL.as_secs(),
+    })
+    .to_string();
+    write_json(stream, 200, &out);
+}
+
+fn connected_url_from_stream(stream: &TcpStream) -> Option<String> {
+    let local = stream.local_addr().ok()?;
+    match local.ip() {
+        IpAddr::V4(v4) if !v4.is_unspecified() => Some(format!("http://{v4}:{}", local.port())),
+        _ => None,
+    }
+}
+
+fn handle_pair_status(
+    stream: &mut TcpStream,
+    peer_ip: IpAddr,
+    path: &str,
+    preferred_url: &str,
+    expected_token: &str,
+    host: &str,
+) {
+    let Some(id) = extract_query_param(path, "id") else {
+        write_json(stream, 400, r#"{"error":"missing-id"}"#);
+        return;
+    };
+    let decision = {
+        let Ok(mut guard) = pair_store().lock() else {
+            write_json(stream, 500, r#"{"error":"pair-store-unavailable"}"#);
+            return;
+        };
+        prune_expired(&mut guard.entries);
+        let pos = guard
+            .entries
+            .iter()
+            .position(|e| e.id == id && e.peer_ip == peer_ip);
+        match pos {
+            Some(idx) => match guard.entries[idx].decision {
+                PairDecision::Pending => Some(PairDecision::Pending),
+                PairDecision::Approved => {
+                    // One-time delivery: remove immediately so the token cannot be claimed twice.
+                    guard.entries.remove(idx);
+                    Some(PairDecision::Approved)
+                }
+                PairDecision::Denied => {
+                    guard.entries.remove(idx);
+                    Some(PairDecision::Denied)
+                }
+            },
+            None => None,
+        }
+    };
+
+    match decision {
+        Some(PairDecision::Pending) => {
+            write_json(stream, 200, r#"{"status":"pending"}"#);
+        }
+        Some(PairDecision::Denied) => {
+            write_json(stream, 200, r#"{"status":"denied"}"#);
+        }
+        Some(PairDecision::Approved) => {
+            let lan_url = connected_url_from_stream(stream)
+                .unwrap_or_else(|| preferred_url.to_owned());
+            let out = serde_json::json!({
+                "status": "approved",
+                "url": preferred_url,
+                "lan_url": lan_url,
+                "token": expected_token,
+                "host": host,
+            })
+            .to_string();
+            write_json(stream, 200, &out);
+        }
+        None => {
+            write_json(stream, 200, r#"{"status":"expired"}"#);
+        }
+    }
+}
+
+fn extract_query_param(path: &str, key: &str) -> Option<String> {
+    let query = path.split_once('?')?.1;
+    for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
+        if k == key {
+            let val = v.trim();
+            if !val.is_empty() {
+                return Some(val.to_owned());
+            }
+        }
+    }
+    None
 }
 
 pub fn append_default_model(path: &str, model_id: &str) -> String {
@@ -844,5 +1302,146 @@ mod tests {
         drop(g2);
         drop(g3);
         assert_eq!(counter.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn qr_payload_encodes_and_generates_square_matrix() {
+        let payload = build_pair_qr_payload("http://100.117.77.84:7842", "pex_bridge_0000000000000000");
+        assert!(payload.starts_with("pex://pair?"));
+        assert!(payload.contains("url=http%3A%2F%2F100.117.77.84%3A7842"));
+        assert!(payload.contains("token=pex_bridge_0000000000000000"));
+        let (width, modules) = qr_matrix(&payload).expect("QR code should encode");
+        assert!(width >= 21);
+        assert_eq!(modules.len(), width * width);
+    }
+
+    static PAIR_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn pair_approve_and_deny_lifecycle() {
+        let _test_guard = PAIR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let peer: IpAddr = "192.168.1.42".parse().unwrap();
+        let (id, code) = generate_pair_id_and_code().unwrap();
+        assert_eq!(code.len(), 7);
+        assert_eq!(&code[3..4], "-");
+        {
+            let mut guard = pair_store().lock().unwrap();
+            guard.entries.push(PairRequestEntry {
+                id: id.clone(),
+                device_name: sanitize_device_name("Galaxy S24+\n\t"),
+                code: code.clone(),
+                peer_ip: peer,
+                created_at: Instant::now(),
+                decision: PairDecision::Pending,
+            });
+        }
+        assert!(pending_pair_requests().iter().any(|r| r.id == id && r.device_name == "Galaxy S24+"));
+        assert!(approve_pair_request(&id));
+        assert!(!pending_pair_requests().iter().any(|r| r.id == id));
+        // Second approve returns false because it's no longer pending.
+        assert!(!approve_pair_request(&id));
+    }
+
+    #[test]
+    fn clear_pair_store_removes_pending_and_cooldowns() {
+        let _test_guard = PAIR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let peer: IpAddr = "192.168.1.99".parse().unwrap();
+        let (id, code) = generate_pair_id_and_code().unwrap();
+        {
+            let mut guard = pair_store().lock().unwrap();
+            guard.last_request_by_peer.insert(peer, Instant::now());
+            guard.entries.push(PairRequestEntry {
+                id: id.clone(),
+                device_name: "Pixel".to_owned(),
+                code,
+                peer_ip: peer,
+                created_at: Instant::now(),
+                decision: PairDecision::Pending,
+            });
+        }
+        clear_pair_store();
+        assert!(!pending_pair_requests().iter().any(|r| r.id == id));
+        assert!(!pair_store().lock().unwrap().last_request_by_peer.contains_key(&peer));
+    }
+
+    #[test]
+    fn pair_request_rate_limits_same_peer_and_status_includes_lan_url() {
+        let _test_guard = PAIR_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_pair_store();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let peer: IpAddr = "192.168.1.77".parse().unwrap();
+        let shutdown = AtomicBool::new(false);
+
+        // First request from peer succeeds.
+        let c1 = thread::spawn(move || {
+            let mut client = TcpStream::connect(addr).unwrap();
+            let mut resp = String::new();
+            let _ = client.read_to_string(&mut resp);
+            resp
+        });
+        let (mut s1, _) = listener.accept().unwrap();
+        let req1 = BridgeRequest {
+            method: "POST".to_owned(),
+            path: "/pair/request".to_owned(),
+            authorization: None,
+            content_length: None,
+            content_type: "application/json".to_owned(),
+            body_prefix: Vec::new(),
+        };
+        handle_pair_request(&mut s1, peer, req1, "test-host", &shutdown);
+        drop(s1);
+        let resp1 = c1.join().unwrap();
+        assert!(resp1.starts_with("HTTP/1.1 200 OK"), "resp1={resp1}");
+        let body1 = resp1.split("\r\n\r\n").nth(1).unwrap();
+        let json1: serde_json::Value = serde_json::from_str(body1).unwrap();
+        let request_id = json1["request_id"].as_str().unwrap().to_owned();
+
+        // Immediate second request from same peer is rate-limited (429).
+        let c2 = thread::spawn(move || {
+            let mut client = TcpStream::connect(addr).unwrap();
+            let mut resp = String::new();
+            let _ = client.read_to_string(&mut resp);
+            resp
+        });
+        let (mut s2, _) = listener.accept().unwrap();
+        let req2 = BridgeRequest {
+            method: "POST".to_owned(),
+            path: "/pair/request".to_owned(),
+            authorization: None,
+            content_length: None,
+            content_type: "application/json".to_owned(),
+            body_prefix: Vec::new(),
+        };
+        handle_pair_request(&mut s2, peer, req2, "test-host", &shutdown);
+        drop(s2);
+        let resp2 = c2.join().unwrap();
+        assert!(resp2.starts_with("HTTP/1.1 429 Too Many Requests"), "resp2={resp2}");
+
+        // Approve and verify /pair/status returns both url and lan_url.
+        assert!(approve_pair_request(&request_id));
+        let c3 = thread::spawn(move || {
+            let mut client = TcpStream::connect(addr).unwrap();
+            let mut resp = String::new();
+            let _ = client.read_to_string(&mut resp);
+            resp
+        });
+        let (mut s3, _) = listener.accept().unwrap();
+        handle_pair_status(
+            &mut s3,
+            peer,
+            &format!("/pair/status?id={request_id}"),
+            "http://100.117.77.84:7842",
+            "pex_bridge_testtoken",
+            "test-host",
+        );
+        drop(s3);
+        let resp3 = c3.join().unwrap();
+        assert!(resp3.starts_with("HTTP/1.1 200 OK"), "resp3={resp3}");
+        let body3 = resp3.split("\r\n\r\n").nth(1).unwrap();
+        let json3: serde_json::Value = serde_json::from_str(body3).unwrap();
+        assert_eq!(json3["status"], "approved");
+        assert_eq!(json3["url"], "http://100.117.77.84:7842");
+        assert_eq!(json3["lan_url"], format!("http://127.0.0.1:{}", addr.port()));
     }
 }

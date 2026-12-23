@@ -642,4 +642,20 @@
     <string name="home_nav_keyboard_note">Layout, height &amp; typing</string>
     <string name="home_nav_privacy_note">100% on-device guarantee</string>
     <string name="home_nav_labs_note">Experimental features</string>
+
+    <!-- Quick pair (Find my PC + QR code) -->
+    <string name="section_quick_pair">Quick Pair</string>
+    <string name="quick_pair_find_pc">Find my PC</string>
+    <string name="quick_pair_searching">Searching…</string>
+    <string name="quick_pair_scan_qr">Scan QR</string>
+    <string name="quick_pair_hint">Tap Find my PC on the same Wi-Fi to approve on your computer, or Scan QR from Hex Desktop → Mobile (works over Tailscale and 4G).</string>
+    <string name="quick_pair_no_pc">No PC found on this Wi-Fi. Enable Mobile Bridge in Hex Desktop → Mobile or use Scan QR.</string>
+    <string name="quick_pair_waiting">Waiting for approval on %1$s</string>
+    <string name="quick_pair_code_note">Confirm this code matches the prompt in Hex Desktop → Mobile</string>
+    <string name="quick_pair_cancel">Cancel</string>
+    <string name="quick_pair_approved">Paired with %1$s</string>
+    <string name="quick_pair_denied">Pairing request was denied on PC.</string>
+    <string name="quick_pair_expired">Pairing request timed out. Try again.</string>
+    <string name="quick_pair_qr_invalid">Not a valid PEX pairing QR code.</string>
+    <string name="quick_pair_connect">Connect</string>
 </resources>
