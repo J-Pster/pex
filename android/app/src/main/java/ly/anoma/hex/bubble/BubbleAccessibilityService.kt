@@ -48,8 +48,10 @@ class BubbleAccessibilityService : AccessibilityService() {
         private const val BASE_BUBBLE_DP = 50
         private const val SHRUNK_WIDTH_DP = 22
         private const val SHRUNK_HEIGHT_DP = 46
-        private const val PILL_WIDTH_DP = 184
-        private const val PILL_HEIGHT_DP = 52
+        private const val PILL_WIDTH_DP = 240
+        private const val PILL_HEIGHT_DP = 76
+        private const val TRANSCRIBING_WIDTH_DP = 204
+        private const val TRANSCRIBING_HEIGHT_DP = 46
         private const val EDGE_PADDING_DP = 12
         private const val DRAG_THRESHOLD_DP = 8
         private const val HOLD_THRESHOLD_MS = 350L
@@ -70,6 +72,8 @@ class BubbleAccessibilityService : AccessibilityService() {
     private var shrunkHeightPx = 0
     private var expandedWidthPx = 0
     private var expandedHeightPx = 0
+    private var transcribingWidthPx = 0
+    private var transcribingHeightPx = 0
     private var edgePaddingPx = 0
     private var dragThresholdPx = 0
 
@@ -164,6 +168,8 @@ class BubbleAccessibilityService : AccessibilityService() {
         shrunkHeightPx = (SHRUNK_HEIGHT_DP * density * scale).toInt().coerceAtLeast((36 * density).toInt())
         expandedWidthPx = (PILL_WIDTH_DP * density).toInt()
         expandedHeightPx = (PILL_HEIGHT_DP * density).toInt()
+        transcribingWidthPx = (TRANSCRIBING_WIDTH_DP * density).toInt()
+        transcribingHeightPx = (TRANSCRIBING_HEIGHT_DP * density).toInt()
         edgePaddingPx = (EDGE_PADDING_DP * density).toInt()
         dragThresholdPx = (DRAG_THRESHOLD_DP * density).toInt()
     }
@@ -403,7 +409,7 @@ class BubbleAccessibilityService : AccessibilityService() {
             }
             SpeechPhase.Opening, SpeechPhase.Listening -> {
                 when (bubbleView.hitTestZone(touchX)) {
-                    BubbleZone.CONFIRM -> {
+                    BubbleZone.CONFIRM, BubbleZone.WAVEFORM -> {
                         haptic(strong = false)
                         capture.finish()
                     }
@@ -411,7 +417,6 @@ class BubbleAccessibilityService : AccessibilityService() {
                         haptic(strong = false)
                         capture.cancelLatest()
                     }
-                    BubbleZone.WAVEFORM -> Unit
                 }
             }
             SpeechPhase.Transcribing -> {
@@ -431,7 +436,12 @@ class BubbleAccessibilityService : AccessibilityService() {
             return
         }
         if (capture.canStart) {
-            capture.start(speech.options(null))
+            val opts = speech.options(null)
+            if (::bubbleView.isInitialized) {
+                val tag = if (opts.remoteBridgeEnabled && opts.remoteBridgeUrl.isNotBlank()) "GPU" else "Local"
+                bubbleView.setEngineTag(tag)
+            }
+            capture.start(opts)
         }
     }
 
@@ -485,17 +495,25 @@ class BubbleAccessibilityService : AccessibilityService() {
             layoutParams.flags = layoutParams.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
         }
 
-        if (wasIdle && next != SpeechPhase.Idle) {
+        if (next == SpeechPhase.Opening || next == SpeechPhase.Listening) {
             isShrunk = false
             bubbleView.alpha = 1f
-            layoutParams.x = BubbleGeometry.recalculateAnchoredX(
-                layoutParams.x, layoutParams.width, expandedWidthPx, metrics.widthPixels, edgePaddingPx
-            )
+            layoutParams.x = ((metrics.widthPixels - expandedWidthPx) / 2).coerceAtLeast(edgePaddingPx)
             layoutParams.width = expandedWidthPx
             layoutParams.height = expandedHeightPx
             layoutParams.y = BubbleGeometry.clampY(layoutParams.y, expandedHeightPx, metrics.heightPixels, edgePaddingPx)
             safeUpdateLayout()
+        } else if (next == SpeechPhase.Transcribing) {
+            isShrunk = false
+            bubbleView.alpha = 1f
+            layoutParams.x = ((metrics.widthPixels - transcribingWidthPx) / 2).coerceAtLeast(edgePaddingPx)
+            layoutParams.width = transcribingWidthPx
+            layoutParams.height = transcribingHeightPx
+            layoutParams.y = BubbleGeometry.clampY(layoutParams.y, transcribingHeightPx, metrics.heightPixels, edgePaddingPx)
+            safeUpdateLayout()
         } else if (!wasIdle && next == SpeechPhase.Idle) {
+            val savedX = bubblePrefs.savedX
+            if (savedX >= 0) layoutParams.x = savedX
             applyIdleGeometry()
         } else {
             safeUpdateLayout()

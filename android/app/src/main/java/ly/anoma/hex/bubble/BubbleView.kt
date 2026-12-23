@@ -12,40 +12,46 @@ import android.view.View
 import ly.anoma.hex.speech.SpeechPhase
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** Floating dictation bubble, slim edge-shrunk handle, and expanded recording pill
- * matching Hex's monochrome visual language with OpenWisp-inspired polish. */
+/** Dynamic-Island-inspired 3-piece floating dictation bar for Hex:
+ * - Idle: matte obsidian squircle with crisp Hex mark (or slim edge handle when shrunk)
+ * - Listening: floating meta chip [0:04 · GPU] above detached [ (✕)  [ 9-band waveform ]  (✓) ]
+ * - Transcribing: compact pill [ |||||  Transcribing…  (✕) ] with traveling sine-wave bars */
 internal class BubbleView(context: Context) : View(context) {
 
     companion object {
-        private val BAR_WEIGHTS = floatArrayOf(0.42f, 0.72f, 1.0f, 1.0f, 0.72f, 0.42f)
-        private const val LEVEL_SMOOTHING = 0.32f
-        private const val INK_DARK = 0xFF191C20.toInt()
-        private const val INK_TRANSCRIBING = 0xFF282D34.toInt()
-        private const val BORDER_LIGHT = 0x44FFFFFF
-        private const val FG_LIGHT = 0xFFF5F6F7.toInt()
-        private const val FG_MUTED = 0xB3F5F6F7.toInt()
-        private const val CANCEL_RED = 0xFFD94B4B.toInt()
-        private const val CONFIRM_GREEN = 0xFF2E9E5B.toInt()
+        private const val BAR_COUNT = 9
+        private const val INK_DARK = 0xF214171B.toInt()
+        private const val INK_ELEVATED = 0xF21E2228.toInt()
+        private const val BORDER_RING = 0x33FFFFFF
+        private const val FG_PRIMARY = 0xFFF5F6F7.toInt()
+        private const val FG_MUTED = 0xB3AEB3BC.toInt()
+        private const val CONFIRM_FILL = 0xFFF5F6F7.toInt()
+        private const val CONFIRM_ICON = 0xFF14171B.toInt()
+        private const val CANCEL_ICON = 0xFFE57373.toInt()
     }
+
+    private val density = resources.displayMetrics.density
+    private fun dp(v: Float): Float = v * density
 
     private var phase = SpeechPhase.Idle
     private var shrunk = false
     private var anchoredRight = true
     private var elapsedSeconds = 0
+    private var engineTag = "Local"
     private var targetAudioLevel = 0f
-    private var displayedAudioLevel = 0f
-    private var pulsePhase = 0f
+    private var wavePhase = 0f
+    private val bars = FloatArray(BAR_COUNT) { 0.16f }
     private var animationRunning = false
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
-            displayedAudioLevel += (targetAudioLevel - displayedAudioLevel) * LEVEL_SMOOTHING
-            pulsePhase = (pulsePhase + 0.12f) % (2f * PI.toFloat())
+            tickWaveform()
             invalidate()
             if (phase != SpeechPhase.Idle) {
                 Choreographer.getInstance().postFrameCallback(this)
@@ -55,50 +61,64 @@ internal class BubbleView(context: Context) : View(context) {
         }
     }
 
-    private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK_DARK }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK_DARK }
+    private val elevatedFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK_ELEVATED }
+    private val confirmFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CONFIRM_FILL }
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = BORDER_LIGHT
+        color = BORDER_RING
         style = Paint.Style.STROKE
-        strokeWidth = 1.25f * resources.displayMetrics.density
+        strokeWidth = dp(1.1f)
     }
     private val markPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = FG_LIGHT
+        color = FG_PRIMARY
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
-    private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = FG_LIGHT }
-    private val cancelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CANCEL_RED }
-    private val confirmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CONFIRM_GREEN }
+    private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = FG_PRIMARY }
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
+        strokeWidth = dp(2.0f)
     }
-    private val timerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = FG_MUTED
+    private val metaTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = FG_PRIMARY
         textAlign = Paint.Align.CENTER
         typeface = Typeface.MONOSPACE
+        textSize = dp(11f)
     }
-    private val bounds = RectF()
+    private val statusTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = FG_PRIMARY
+        textAlign = Paint.Align.LEFT
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        textSize = dp(12.5f)
+    }
+
+    private val rect = RectF()
+    private val barRect = RectF()
     private val hexPath = Path()
     private val checkPath = Path()
 
     fun setPhase(newPhase: SpeechPhase) {
         if (phase == newPhase) return
         phase = newPhase
-        backgroundPaint.color = if (newPhase == SpeechPhase.Transcribing) INK_TRANSCRIBING else INK_DARK
         if (newPhase != SpeechPhase.Idle) {
             shrunk = false
             startAnimationLoopIfNeeded()
         } else {
             stopAnimationLoop()
             targetAudioLevel = 0f
-            displayedAudioLevel = 0f
             elapsedSeconds = 0
+            bars.fill(0.16f)
         }
         invalidate()
+    }
+
+    fun setEngineTag(tag: String) {
+        if (engineTag == tag) return
+        engineTag = tag
+        if (phase != SpeechPhase.Idle) invalidate()
     }
 
     fun setShrunk(isShrunk: Boolean, isRightEdge: Boolean) {
@@ -119,7 +139,44 @@ internal class BubbleView(context: Context) : View(context) {
         if (phase == SpeechPhase.Listening) startAnimationLoopIfNeeded()
     }
 
-    fun hitTestZone(x: Float): BubbleZone = BubbleGeometry.hitTestZone(x, width)
+    /** Hit-tests the detached 3-piece bar (or compact transcribing pill). */
+    fun hitTestZone(x: Float): BubbleZone {
+        if (width <= 0) return BubbleZone.WAVEFORM
+        if (phase == SpeechPhase.Transcribing) {
+            // Rightmost circular cancel button inside the compact transcribing pill
+            return if (x >= width - dp(44f)) BubbleZone.CANCEL else BubbleZone.WAVEFORM
+        }
+        val btnZone = dp(52f)
+        return when {
+            x <= btnZone -> BubbleZone.CANCEL
+            x >= width - btnZone -> BubbleZone.CONFIRM
+            else -> BubbleZone.WAVEFORM
+        }
+    }
+
+    private fun tickWaveform() {
+        when (phase) {
+            SpeechPhase.Listening -> {
+                val clamped = (sqrt(targetAudioLevel) * 2.1f).coerceIn(0.08f, 1f)
+                wavePhase += 0.30f
+                val mid = (BAR_COUNT - 1) / 2f
+                for (i in 0 until BAR_COUNT) {
+                    val envelope = 1f - (abs(i - mid) / (mid + 0.9f)) * 0.55f
+                    val ripple = (sin(wavePhase + i * 0.78f) * 0.5f + 0.5f)
+                    val target = (0.14f + clamped * (0.38f + 0.62f * ripple) * envelope).coerceIn(0.14f, 0.95f)
+                    bars[i] = bars[i] * 0.52f + target * 0.48f
+                }
+            }
+            SpeechPhase.Opening, SpeechPhase.Transcribing -> {
+                wavePhase += 0.22f
+                for (i in 0 until BAR_COUNT) {
+                    val w = (sin(wavePhase - i * 0.52f) * 0.5f + 0.5f)
+                    bars[i] = 0.16f + 0.58f * w * w
+                }
+            }
+            SpeechPhase.Idle -> Unit
+        }
+    }
 
     private fun startAnimationLoopIfNeeded() {
         if (!animationRunning && phase != SpeechPhase.Idle) {
@@ -142,38 +199,39 @@ internal class BubbleView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val inset = borderPaint.strokeWidth / 2f
-        bounds.set(inset, inset, width - inset, height - inset)
         when (phase) {
             SpeechPhase.Idle -> if (shrunk) drawShrunkHandle(canvas) else drawIdle(canvas)
-            SpeechPhase.Opening -> drawPill(canvas, listening = false, transcribing = false)
-            SpeechPhase.Listening -> drawPill(canvas, listening = true, transcribing = false)
-            SpeechPhase.Transcribing -> drawPill(canvas, listening = false, transcribing = true)
+            SpeechPhase.Opening, SpeechPhase.Listening -> drawDetachedRecordingBar(canvas)
+            SpeechPhase.Transcribing -> drawTranscribingPill(canvas)
         }
     }
 
     private fun drawShrunkHandle(canvas: Canvas) {
+        val inset = borderPaint.strokeWidth / 2f
+        rect.set(inset, inset, width - inset, height - inset)
         val r = width / 2f
-        canvas.drawRoundRect(bounds, r, r, backgroundPaint)
-        canvas.drawRoundRect(bounds, r, r, borderPaint)
+        canvas.drawRoundRect(rect, r, r, fillPaint)
+        canvas.drawRoundRect(rect, r, r, borderPaint)
 
-        // Subtle vertical grip bar inside the docked edge handle
-        val barW = (width * 0.16f).coerceAtLeast(2.5f)
-        val barH = height * 0.36f
+        // Subtle 3-bar micro-mark (crisp, unobtrusive)
         val cx = width / 2f
         val cy = height / 2f
-        canvas.drawRoundRect(
-            RectF(cx - barW / 2f, cy - barH / 2f, cx + barW / 2f, cy + barH / 2f),
-            barW / 2f,
-            barW / 2f,
-            barPaint
-        )
+        val bw = dp(2f)
+        val gap = dp(2.2f)
+        val hs = floatArrayOf(height * 0.22f, height * 0.38f, height * 0.22f)
+        for (i in 0 until 3) {
+            val left = cx + (i - 1) * (bw + gap) - bw / 2f
+            barRect.set(left, cy - hs[i] / 2f, left + bw, cy + hs[i] / 2f)
+            canvas.drawRoundRect(barRect, bw / 2f, bw / 2f, barPaint)
+        }
     }
 
     private fun drawIdle(canvas: Canvas) {
+        val inset = borderPaint.strokeWidth / 2f
+        rect.set(inset, inset, width - inset, height - inset)
         val radius = width * 0.30f
-        canvas.drawRoundRect(bounds, radius, radius, backgroundPaint)
-        canvas.drawRoundRect(bounds, radius, radius, borderPaint)
+        canvas.drawRoundRect(rect, radius, radius, fillPaint)
+        canvas.drawRoundRect(rect, radius, radius, borderPaint)
 
         val cx = width / 2f
         val cy = height / 2f
@@ -190,85 +248,117 @@ internal class BubbleView(context: Context) : View(context) {
         canvas.drawPath(hexPath, markPaint)
     }
 
-    private fun drawPill(canvas: Canvas, listening: Boolean, transcribing: Boolean) {
-        val radius = height / 2f
-        canvas.drawRoundRect(bounds, radius, radius, backgroundPaint)
-        canvas.drawRoundRect(bounds, radius, radius, borderPaint)
+    /**
+     * Detached 3-piece Dynamic-Island layout:
+     *          [ 0:04 · GPU ]
+     *    ( ✕ )   [ ||||||||| ]   ( ✓ )
+     */
+    private fun drawDetachedRecordingBar(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val inset = borderPaint.strokeWidth
 
-        drawCancelButton(canvas)
-        drawWaveform(canvas, listening, transcribing)
-        if (!transcribing) drawConfirmButton(canvas) else drawSpinnerDots(canvas)
-    }
+        // 1. Floating top meta chip ([0:04 · GPU] or [Listening · GPU])
+        val timeLabel = if (elapsedSeconds >= 1) {
+            String.format(Locale.US, "%d:%02d", elapsedSeconds / 60, elapsedSeconds % 60)
+        } else {
+            "0:00"
+        }
+        val metaLabel = "$timeLabel · $engineTag"
+        val chipTextW = metaTextPaint.measureText(metaLabel)
+        val chipW = chipTextW + dp(18f)
+        val chipH = dp(22f)
+        val chipLeft = (w - chipW) / 2f
+        rect.set(chipLeft, inset, chipLeft + chipW, inset + chipH)
+        canvas.drawRoundRect(rect, chipH / 2f, chipH / 2f, elevatedFillPaint)
+        canvas.drawRoundRect(rect, chipH / 2f, chipH / 2f, borderPaint)
+        val chipBaseline = rect.centerY() - (metaTextPaint.descent() + metaTextPaint.ascent()) / 2f
+        canvas.drawText(metaLabel, rect.centerX(), chipBaseline, metaTextPaint)
 
-    private fun drawCancelButton(canvas: Canvas) {
-        val cx = width / 6f
-        val cy = height / 2f
-        val radius = height * 0.31f
-        canvas.drawCircle(cx, cy, radius, cancelPaint)
-        iconPaint.strokeWidth = radius * 0.20f
-        val offset = radius * 0.42f
-        canvas.drawLine(cx - offset, cy - offset, cx + offset, cy + offset, iconPaint)
-        canvas.drawLine(cx - offset, cy + offset, cx + offset, cy - offset, iconPaint)
-    }
+        // 2. Main 3-piece row below the meta chip
+        val rowTop = chipH + dp(7f)
+        val rowH = (h - rowTop - inset).coerceAtLeast(dp(42f))
+        val btnSize = min(rowH, dp(44f))
+        val btnR = btnSize / 2f
+        val rowCenterY = rowTop + rowH / 2f
+        val gap = dp(8f)
 
-    private fun drawConfirmButton(canvas: Canvas) {
-        val cx = width * 5f / 6f
-        val cy = height / 2f
-        val radius = height * 0.31f
-        canvas.drawCircle(cx, cy, radius, confirmPaint)
-        iconPaint.strokeWidth = radius * 0.20f
+        // Left detached Cancel circle (dark matte with soft coral ✕)
+        val cancelCx = inset + btnR
+        canvas.drawCircle(cancelCx, rowCenterY, btnR - inset / 2f, elevatedFillPaint)
+        canvas.drawCircle(cancelCx, rowCenterY, btnR - inset / 2f, borderPaint)
+        iconPaint.color = CANCEL_ICON
+        iconPaint.strokeWidth = dp(2.0f)
+        val crossS = btnR * 0.34f
+        canvas.drawLine(cancelCx - crossS, rowCenterY - crossS, cancelCx + crossS, rowCenterY + crossS, iconPaint)
+        canvas.drawLine(cancelCx + crossS, rowCenterY - crossS, cancelCx - crossS, rowCenterY + crossS, iconPaint)
+
+        // Right detached Confirm circle (crisp inverted white circle with dark ✓)
+        val confirmCx = w - inset - btnR
+        canvas.drawCircle(confirmCx, rowCenterY, btnR - inset / 2f, confirmFillPaint)
+        iconPaint.color = CONFIRM_ICON
+        iconPaint.strokeWidth = dp(2.2f)
+        val cs = btnR * 0.34f
         checkPath.reset()
-        checkPath.moveTo(cx - radius * 0.46f, cy)
-        checkPath.lineTo(cx - radius * 0.10f, cy + radius * 0.36f)
-        checkPath.lineTo(cx + radius * 0.48f, cy - radius * 0.34f)
+        checkPath.moveTo(confirmCx - cs * 1.05f, rowCenterY + cs * 0.05f)
+        checkPath.lineTo(confirmCx - cs * 0.22f, rowCenterY + cs * 0.88f)
+        checkPath.lineTo(confirmCx + cs * 1.15f, rowCenterY - cs * 0.78f)
         canvas.drawPath(checkPath, iconPaint)
+
+        // Center 9-band Dynamic-Island waveform capsule
+        val pillLeft = cancelCx + btnR + gap
+        val pillRight = confirmCx - btnR - gap
+        val pillTop = rowCenterY - btnR
+        val pillBottom = rowCenterY + btnR
+        rect.set(pillLeft, pillTop, pillRight, pillBottom)
+        canvas.drawRoundRect(rect, btnR, btnR, fillPaint)
+        canvas.drawRoundRect(rect, btnR, btnR, borderPaint)
+
+        drawWaveformBars(canvas, pillLeft + dp(14f), pillRight - dp(14f), rowCenterY, btnSize * 0.56f)
     }
 
-    private fun drawSpinnerDots(canvas: Canvas) {
-        val cx = width * 5f / 6f
-        val cy = height / 2f
-        val dotR = height * 0.065f
-        val spread = height * 0.18f
-        for (i in -1..1) {
-            val alpha = ((sin(pulsePhase + i * 1.1f) * 0.4f + 0.6f) * 255).toInt().coerceIn(80, 255)
-            barPaint.alpha = alpha
-            canvas.drawCircle(cx + i * spread, cy, dotR, barPaint)
-        }
-        barPaint.alpha = 255
+    /**
+     * Compact single-row Transcribing pill:
+     *   [ |||||  Transcribing…  (✕) ]
+     */
+    private fun drawTranscribingPill(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val inset = borderPaint.strokeWidth
+        rect.set(inset, inset, w - inset, h - inset)
+        val r = rect.height() / 2f
+        canvas.drawRoundRect(rect, r, r, fillPaint)
+        canvas.drawRoundRect(rect, r, r, borderPaint)
+
+        val cy = h / 2f
+        // Mini 5-bar traveling wave on the left
+        drawWaveformBars(canvas, dp(14f), dp(54f), cy, h * 0.44f, count = 5)
+
+        // Crisp status text
+        val textBaseline = cy - (statusTextPaint.descent() + statusTextPaint.ascent()) / 2f
+        canvas.drawText("Transcribing…", dp(64f), textBaseline, statusTextPaint)
+
+        // Compact circular Cancel button on the right
+        val btnR = dp(13f)
+        val btnCx = w - dp(10f) - btnR
+        canvas.drawCircle(btnCx, cy, btnR, elevatedFillPaint)
+        canvas.drawCircle(btnCx, cy, btnR, borderPaint)
+        iconPaint.color = FG_MUTED
+        iconPaint.strokeWidth = dp(1.7f)
+        val s = btnR * 0.36f
+        canvas.drawLine(btnCx - s, cy - s, btnCx + s, cy + s, iconPaint)
+        canvas.drawLine(btnCx + s, cy - s, btnCx - s, cy + s, iconPaint)
     }
 
-    private fun drawWaveform(canvas: Canvas, listening: Boolean, transcribing: Boolean) {
-        val zoneLeft = width / 3f
-        val zoneWidth = width / 3f
-        val showTimer = listening && elapsedSeconds >= 1
-        val waveCenterY = if (showTimer) height * 0.38f else height / 2f
-        val maxBarHeight = if (showTimer) height * 0.44f else height * 0.64f
-        val minBarHeight = height * 0.14f
-
-        val gap = zoneWidth / (BAR_WEIGHTS.size * 2f)
-        val barWidth = gap
-        val level = if (listening) (sqrt(displayedAudioLevel) * 2.4f).coerceIn(0.18f, 1f) else 0.35f
-
-        for (i in BAR_WEIGHTS.indices) {
-            val dynamicScale = when {
-                listening -> level * BAR_WEIGHTS[i]
-                transcribing -> (0.28f + 0.25f * ((sin(pulsePhase + i * 0.7f) + 1f) / 2f)) * BAR_WEIGHTS[i]
-                else -> (0.20f + 0.18f * ((sin(pulsePhase + i * 0.6f) + 1f) / 2f)) * BAR_WEIGHTS[i]
-            }
-            val barHeight = max(minBarHeight, maxBarHeight * dynamicScale)
-            val x = zoneLeft + gap + i * (barWidth + gap)
-            canvas.drawRoundRect(
-                RectF(x, waveCenterY - barHeight / 2f, x + barWidth, waveCenterY + barHeight / 2f),
-                barWidth / 2f,
-                barWidth / 2f,
-                barPaint
-            )
-        }
-
-        if (showTimer) {
-            timerPaint.textSize = height * 0.20f
-            val label = String.format(Locale.US, "%d:%02d", elapsedSeconds / 60, elapsedSeconds % 60)
-            canvas.drawText(label, width / 2f, height * 0.84f, timerPaint)
+    private fun drawWaveformBars(canvas: Canvas, leftX: Float, rightX: Float, cy: Float, maxH: Float, count: Int = BAR_COUNT) {
+        val availW = (rightX - leftX).coerceAtLeast(dp(16f))
+        val bw = (availW / (count * 2.0f)).coerceIn(dp(2.2f), dp(3.4f))
+        val gap = if (count > 1) (availW - bw * count) / (count - 1) else 0f
+        for (i in 0 until count) {
+            val bh = (maxH * bars[i]).coerceAtLeast(bw)
+            val x = leftX + i * (bw + gap)
+            barRect.set(x, cy - bh / 2f, x + bw, cy + bh / 2f)
+            canvas.drawRoundRect(barRect, bw / 2f, bw / 2f, barPaint)
         }
     }
 }
