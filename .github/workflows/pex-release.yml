@@ -1,0 +1,145 @@
+name: PEX Release
+
+on:
+  push:
+    tags:
+      - "pex-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. pex-v3.9.1-1)"
+        required: true
+        default: "pex-v3.9.1-1"
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux-desktop:
+    name: Desktop (Linux x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake clang pkg-config mold \
+            libasound2-dev libopenblas-dev libvulkan-dev glslc spirv-headers \
+            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libxcursor-dev libxrandr-dev libxi-dev libxtst-dev libdbus-1-dev \
+            libssl-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release --bin hex
+
+      - name: Package Linux archive
+        run: |
+          mkdir -p dist/pex-linux-x86_64
+          cp target/release/hex dist/pex-linux-x86_64/hex
+          cp README.md dist/pex-linux-x86_64/README.md
+          tar -C dist -czf pex-linux-x86_64.tar.gz pex-linux-x86_64
+          sha256sum pex-linux-x86_64.tar.gz > pex-linux-x86_64.tar.gz.sha256
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pex-linux-x86_64
+          path: |
+            pex-linux-x86_64.tar.gz
+            pex-linux-x86_64.tar.gz.sha256
+
+  build-android:
+    name: Android (arm64-v8a APK)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "ndk;27.2.12479018 cmake;3.22.1 platforms;android-36 build-tools;36.0.0"
+
+      - name: Build Android APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../pex-android-arm64.apk
+          cd ..
+          sha256sum pex-android-arm64.apk > pex-android-arm64.apk.sha256
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pex-android-arm64
+          path: |
+            pex-android-arm64.apk
+            pex-android-arm64.apk.sha256
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-linux-desktop, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Build combined SHA256SUMS
+        working-directory: release-assets
+        run: |
+          cat *.sha256 > SHA256SUMS
+          rm -f *.sha256
+          ls -lh
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "PEX ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: true
+          body: |
+            PEX release based on upstream Hex `3.9.1` with PEX Desktop + Android enhancements:
+
+            - **Android Floating Bubble + Dot Scope** voice animation and Bubble Studio
+            - **Native Desktop Mobile Bridge** with **Find my PC** Wi-Fi approval & **QR Code** pairing
+            - **Unified Phone + PC History** with `All / PC / Mobile` filters
+            - **Editable Android Post-processing & Custom Regex Rules** with **Sync from PC**
+            - **On-device Parakeet TDT 0.6B v3** + inline per-model language picker
+            - **Unified Hardware Console UI** + `2 px` outline icons across Desktop and Android
+
+            ### Assets
+            - `pex-linux-x86_64.tar.gz` — Linux x86_64 Desktop binary (`hex`)
+            - `pex-android-arm64.apk` — Android arm64 APK
+            - `SHA256SUMS` — SHA-256 checksums
+          files: |
+            release-assets/pex-linux-x86_64.tar.gz
+            release-assets/pex-android-arm64.apk
+            release-assets/SHA256SUMS

@@ -2,11 +2,16 @@
 
 **Local-first voice dictation for Desktop and Android — a fork of [anomalyco/hex](https://github.com/anomalyco/hex).**
 
-PEX extends Hex with a floating dictation bubble on Android, a native Desktop-to-Mobile GPU bridge with QR and Wi-Fi pairing, unified Phone + PC history, customizable post-processing rules, and a shared monochrome Hardware Console UI across both platforms.
+PEX adds a floating dictation bubble on Android, a native Desktop-to-Mobile GPU bridge with QR and Wi-Fi pairing, unified Phone + PC history, customizable post-processing rules, and a shared monochrome Hardware Console UI across both platforms.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/J-Pster/pex/assets/android-showcase/desktop-01-general-dark.png" width="66%" alt="PEX Desktop — General screen in dark mode" />
-  <img src="https://raw.githubusercontent.com/J-Pster/pex/assets/android-showcase/03-home.png" width="28%" alt="PEX Android — Home screen with Bubble and Engine controls" />
+  <img src="https://raw.githubusercontent.com/J-Pster/pex/01dcf2436/desktop-01-general-dark.png" height="380" alt="PEX Desktop — General screen in dark mode" />
+  &nbsp;&nbsp;
+  <img src="https://raw.githubusercontent.com/J-Pster/pex/01dcf2436/02-onboarding-modes.png" height="380" alt="PEX Android — Mode Picker comparing Floating Bubble and Hex Keyboard" />
+</p>
+
+<p align="center">
+  <a href="https://github.com/J-Pster/pex/releases"><strong>Download Latest Release (Linux Desktop + Android APK)</strong></a>
 </p>
 
 ## What PEX adds over upstream Hex
@@ -24,9 +29,9 @@ PEX extends Hex with a floating dictation bubble on Android, a native Desktop-to
 
 Keep your existing keyboard and trigger dictation from anywhere with the floating bubble, or switch to the full Hex Keyboard during onboarding. **Bubble Studio** lets you tune size, idle opacity, auto-shrink, and haptics with a live preview.
 
-| Mode Picker | Bubble Studio | On-Device Engine | Inline Language |
+| Home | Bubble Studio | On-Device Engine | Inline Language |
 | :---: | :---: | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/J-Pster/pex/assets/android-showcase/02-onboarding-modes.png" width="200" alt="Onboarding mode picker comparing Floating Bubble and Hex Keyboard" /> | <img src="https://raw.githubusercontent.com/J-Pster/pex/assets/android-showcase/04-home-bubble-studio.png" width="200" alt="Bubble Studio with live preview, size selector, and opacity slider" /> | <img src="https://raw.githubusercontent.com/J-Pster/pex/assets/android-showcase/05-engine-top.png" width="200" alt="Engine screen with Hardware Advisor recommending Parakeet v3" /> | <img src="https://raw.githubusercontent.com/J-Pster/pex/assets/android-showcase/06-engine-language-inline.png" width="200" alt="Inline 3-column language grid inside the active model card" /> |
+| <img src="https://raw.githubusercontent.com/J-Pster/pex/01dcf2436/03-home.png" height="360" alt="PEX Android Home screen with Bubble and Engine controls" /> | <img src="https://raw.githubusercontent.com/J-Pster/pex/01dcf2436/04-home-bubble-studio.png" height="360" alt="Bubble Studio with live preview, size selector, and opacity slider" /> | <img src="https://raw.githubusercontent.com/J-Pster/pex/01dcf2436/05-engine-top.png" height="360" alt="Engine screen with Hardware Advisor recommending Parakeet v3" /> | <img src="https://raw.githubusercontent.com/J-Pster/pex/01dcf2436/06-engine-language-inline.png" height="360" alt="Inline 3-column language grid inside the active model card" /> |
 
 ---
 
@@ -39,8 +44,9 @@ Enable **Mobile** in PEX Desktop to expose the local transcription engine exclus
 - **Offline Fallback:** If your PC is unreachable, Android automatically falls back to your selected on-device model or ElevenLabs Scribe v2.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/J-Pster/pex/assets/android-showcase/desktop-08-mobile-dark.png" width="66%" alt="PEX Desktop — Mobile pairing screen with Approve/Deny prompt and QR code" />
-  <img src="https://raw.githubusercontent.com/J-Pster/pex/assets/android-showcase/07-pc-gpu.png" width="28%" alt="PEX Android — PC GPU configuration screen" />
+  <img src="https://raw.githubusercontent.com/J-Pster/pex/01dcf2436/desktop-08-mobile-dark.png" height="380" alt="PEX Desktop — Mobile pairing screen with Approve/Deny prompt and QR code" />
+  &nbsp;&nbsp;
+  <img src="https://raw.githubusercontent.com/J-Pster/pex/01dcf2436/07-pc-gpu.png" height="380" alt="PEX Android — PC GPU configuration screen" />
 </p>
 
 ---
@@ -51,7 +57,7 @@ Enable **Mobile** in PEX Desktop to expose the local transcription engine exclus
 - **Post-processing & Rules:** Configure spacing cleanup, spoken filler-word removal, and custom regex transformations directly on Android with a real-time **Live Preview**, or pull your Desktop vocabulary and word replacements with **Sync from PC**.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/J-Pster/pex/assets/android-showcase/desktop-05-history-dark.png" width="84%" alt="PEX Desktop — Refactored History screen with All / PC / Mobile filters and detail card" />
+  <img src="https://raw.githubusercontent.com/J-Pster/pex/01dcf2436/desktop-05-history-dark.png" width="82%" alt="PEX Desktop — Refactored History screen with All / PC / Mobile filters and detail card" />
 </p>
 
 ---
@@ -60,7 +66,7 @@ Enable **Mobile** in PEX Desktop to expose the local transcription engine exclus
 
 | Dark Mode | Light Mode |
 | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/J-Pster/pex/assets/android-showcase/desktop-01-general-dark.png" width="420" alt="PEX Desktop General screen in dark mode" /> | <img src="https://raw.githubusercontent.com/J-Pster/pex/assets/android-showcase/desktop-02-general-light.png" width="420" alt="PEX Desktop General screen in light mode" /> |
+| <img src="https://raw.githubusercontent.com/J-Pster/pex/01dcf2436/desktop-01-general-dark.png" width="420" alt="PEX Desktop General screen in dark mode" /> | <img src="https://raw.githubusercontent.com/J-Pster/pex/01dcf2436/desktop-02-general-light.png" width="420" alt="PEX Desktop General screen in light mode" /> |
 
 ---
 
@@ -78,6 +84,10 @@ Enable **Mobile** in PEX Desktop to expose the local transcription engine exclus
 | Visual system | Separate desktop & mobile styles | Shared **Hardware Console** monochrome system + unified `2 px` outline icons |
 
 ---
+
+## Releases & Installation
+
+Pre-built binaries for **Linux x86_64** (`pex-linux-x86_64.tar.gz`) and **Android arm64** (`pex-android.apk`) are built automatically via GitHub Actions and published on the [Releases](https://github.com/J-Pster/pex/releases) page, versioned after the upstream Hex base (`pex-v<hex-version>-<build>`).
 
 ## Building from Source
 
