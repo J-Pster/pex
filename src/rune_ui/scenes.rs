@@ -108,6 +108,15 @@ pub(super) const SCENES: &[Scene] = &[
         ui.history = history::HistoryPane::fixture();
         ui.pane = Pane::History;
     }),
+    ("mobile", |ui| {
+        *ui = portal_fixture();
+        ui.settings.mobile_bridge.enabled = true;
+        ui.settings.mobile_bridge.port = crate::mobile_bridge::DEFAULT_PORT;
+        ui.settings.mobile_bridge.token =
+            "pex_bridge_000000000000000000000000000000000000000000000000".into();
+        ui.mobile = mobile::MobilePane::fixture();
+        ui.pane = Pane::Mobile;
+    }),
     // Labs › Dictation stats: the Stats button with its dialog open, the
     // year heatmap, and the hourly strip.
     ("history-stats", |ui| {

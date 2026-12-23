@@ -58,6 +58,7 @@ pub(super) fn main_panes(ui: &Ui) -> Vec<Pane> {
         panes.push(Pane::Modes);
     }
     panes.push(Pane::History);
+    panes.push(Pane::Mobile);
     let optional = [
         Pane::Meetings,
         #[cfg(hex_capture)]

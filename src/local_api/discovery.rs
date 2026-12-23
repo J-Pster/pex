@@ -268,6 +268,14 @@ struct Ready {
 }
 
 impl Endpoint {
+    pub(crate) fn url(&self) -> String {
+        format!("http://{}", self.address)
+    }
+
+    pub(crate) fn token(&self) -> &str {
+        &self.token
+    }
+
     fn of(document: &DiscoveryDocument) -> Self {
         Self {
             address: SocketAddr::from(([127, 0, 0, 1], document.port)),

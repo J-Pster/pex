@@ -23,6 +23,7 @@ mod accessibility {
 #[cfg(hex_capture)]
 mod agent_install;
 mod app_paths;
+mod mobile_bridge;
 #[cfg_attr(any(target_os = "linux", target_os = "windows"), allow(dead_code))]
 mod app_settings;
 #[cfg(target_os = "macos")]

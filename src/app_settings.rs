@@ -444,6 +444,8 @@ pub struct AppSettings {
     /// settings start with every ID because they need none.
     #[serde(default)]
     pub migrations: Vec<String>,
+    #[serde(default)]
+    pub mobile_bridge: crate::mobile_bridge::MobileBridgeSettings,
     #[serde(skip_serializing)]
     pub text_replacements: Vec<TextReplacement>,
 }
@@ -558,6 +560,7 @@ impl Default for AppSettings {
             labs: LabsSettings::default(),
             screenshots: ScreenshotSettings::default(),
             enable_on_launch: true,
+            mobile_bridge: crate::mobile_bridge::MobileBridgeSettings::default(),
             paste_with_shift: false,
             gnome_keyboard_shortcuts: false,
             share_dictation_shortcut: false,
